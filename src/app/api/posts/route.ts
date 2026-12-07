@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getExperienceAccessContext, getViewerContext } from "@/lib/experience-access";
 import prisma from "@/lib/prisma";
+import {
+  POST_BODY_MAX_LENGTH,
+  POST_TITLE_MAX_LENGTH,
+} from "@/lib/community-content-limits";
 
 export async function GET(request: NextRequest) {
   try {
@@ -102,6 +106,20 @@ export async function POST(request: NextRequest) {
     if (!experienceId || !content) {
       return NextResponse.json(
         { error: "experienceId and body are required." },
+        { status: 400 },
+      );
+    }
+
+    if (content.length > POST_BODY_MAX_LENGTH) {
+      return NextResponse.json(
+        { error: `Post body must be ${POST_BODY_MAX_LENGTH} characters or fewer.` },
+        { status: 400 },
+      );
+    }
+
+    if (title.length > POST_TITLE_MAX_LENGTH) {
+      return NextResponse.json(
+        { error: `Post title must be ${POST_TITLE_MAX_LENGTH} characters or fewer.` },
         { status: 400 },
       );
     }

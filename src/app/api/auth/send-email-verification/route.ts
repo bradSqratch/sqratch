@@ -1,9 +1,12 @@
+import { createHash } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getRequestIp, rateLimitResponse } from "@/lib/rate-limit";
 import { sharedRateLimit } from "@/lib/rate-limit-shared";
 import { issueEmailVerificationChallenge } from "@/lib/auth/email-verification";
 import { withAuthNoStore } from "@/lib/auth/auth-response";
+
+const EMAIL_SENDS_PER_ADDRESS = 3;
 
 async function handlePost(request: NextRequest) {
   try {
@@ -23,6 +26,22 @@ async function handlePost(request: NextRequest) {
         { error: "Email is required." },
         { status: 400 },
       );
+    }
+
+    // Per-address ceiling so one mailbox cannot be flooded through many IPs. Checked
+    // before the account lookup and answered with the same generic body, so the
+    // response never reveals whether the address has an account.
+    const addressKey = createHash("sha256").update(email).digest("hex");
+    const addressRl = await sharedRateLimit(
+      `send-verify-email:address:${addressKey}`,
+      EMAIL_SENDS_PER_ADDRESS,
+      15 * 60 * 1000,
+    );
+    if (!addressRl.success) {
+      return NextResponse.json({
+        ok: true,
+        message: "If an account needs verification, a code will be sent.",
+      });
     }
 
     const user = await prisma.user.findUnique({

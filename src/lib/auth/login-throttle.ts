@@ -1,5 +1,8 @@
 import crypto from "crypto";
 import { sharedRateLimit, sharedRateLimitReset } from "@/lib/rate-limit-shared";
+import { clientIp } from "@/lib/rate-limit";
+
+export { clientIp };
 
 /**
  * Attempts allowed per 15 minutes:
@@ -12,26 +15,6 @@ export const LOGIN_ATTEMPTS_PER_ACCOUNT_AND_IP = 10;
 export const LOGIN_ATTEMPTS_PER_ACCOUNT = 100;
 export const LOGIN_ATTEMPTS_PER_IP = 60;
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-
-/**
- * The client address for throttling. On Vercel it prefers the headers the platform
- * sets itself (`x-vercel-forwarded-for`, `x-real-ip`); otherwise the LAST
- * `x-forwarded-for` entry (added by the nearest proxy), since a client can prepend
- * entries to that header.
- */
-export function clientIp(headers?: Record<string, unknown>) {
-  const text = (name: string) => {
-    const value = headers?.[name];
-    return typeof value === "string" ? value.split(",").map((part) => part.trim()).filter(Boolean) : [];
-  };
-  // Platform-set headers are trustworthy only where the platform overwrites them (Vercel).
-  // Anywhere else a client could rotate them, so only the last forwarded hop is used.
-  if (process.env.VERCEL) {
-    const platform = text("x-vercel-forwarded-for")[0] || text("x-real-ip")[0];
-    if (platform) return platform;
-  }
-  return text("x-forwarded-for").at(-1) || "unknown";
-}
 
 /**
  * Throttle for credential sign-in. `beginAttempt` counts the attempt atomically

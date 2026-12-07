@@ -74,14 +74,38 @@ test("rateLimit — different keys are independent", () => {
   assert.equal(rateLimit(keyB, 5, 60_000).success, true);
 });
 
-test("getRequestIp — parses x-forwarded-for, takes first IP", () => {
-  const req = mockRequest({ "x-forwarded-for": "1.2.3.4, 5.6.7.8, 9.10.11.12" });
-  assert.equal(getRequestIp(req), "1.2.3.4");
+test("getRequestIp — uses the last x-forwarded-for hop, so a client-prepended address cannot spoof the key", () => {
+  const saved = process.env.VERCEL;
+  try {
+    delete process.env.VERCEL;
+    const req = mockRequest({ "x-forwarded-for": "1.2.3.4, 5.6.7.8, 9.10.11.12" });
+    assert.equal(getRequestIp(req), "9.10.11.12");
+    const spoofed = mockRequest({ "x-forwarded-for": "8.8.8.8, 9.10.11.12" });
+    assert.equal(getRequestIp(spoofed), "9.10.11.12");
+  } finally {
+    if (saved === undefined) delete process.env.VERCEL; else process.env.VERCEL = saved;
+  }
 });
 
-test("getRequestIp — falls back to x-real-ip when no forwarded header", () => {
-  const req = mockRequest({ "x-real-ip": "10.0.0.1" });
-  assert.equal(getRequestIp(req), "10.0.0.1");
+test("getRequestIp — ignores client-rotatable x-real-ip off Vercel", () => {
+  const saved = process.env.VERCEL;
+  try {
+    delete process.env.VERCEL;
+    assert.equal(getRequestIp(mockRequest({ "x-real-ip": "10.0.0.1" })), "unknown");
+  } finally {
+    if (saved === undefined) delete process.env.VERCEL; else process.env.VERCEL = saved;
+  }
+});
+
+test("getRequestIp — on Vercel prefers the platform-set x-vercel-forwarded-for", () => {
+  const saved = process.env.VERCEL;
+  try {
+    process.env.VERCEL = "1";
+    const req = mockRequest({ "x-vercel-forwarded-for": "203.0.113.7", "x-forwarded-for": "6.6.6.6, 203.0.113.9" });
+    assert.equal(getRequestIp(req), "203.0.113.7");
+  } finally {
+    if (saved === undefined) delete process.env.VERCEL; else process.env.VERCEL = saved;
+  }
 });
 
 test("getRequestIp — returns 'unknown' when no IP headers present", () => {

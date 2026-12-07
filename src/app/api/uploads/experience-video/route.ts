@@ -17,15 +17,24 @@ const ALLOWED_VIDEO_TYPES = new Set([
   "video/x-m4v",
 ]);
 
+const VIDEO_TYPE_TO_EXTENSION: Record<string, string> = {
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "video/quicktime": "mov",
+  "video/mpeg": "mpeg",
+  "video/x-m4v": "m4v",
+};
+
+// The stored extension comes from the validated MIME type, never from the client's file name.
 function buildExperienceVideoPath(options: {
   experienceSlug: string;
-  fileName: string;
+  fileType: string;
 }) {
-  const cleanFileName = options.fileName.replace(/[^a-zA-Z0-9._-]/g, "-");
+  const extension = VIDEO_TYPE_TO_EXTENSION[options.fileType] || "bin";
   const cleanExperienceSlug =
     slugifyValue(options.experienceSlug) || "experience";
 
-  return `experiences/${cleanExperienceSlug}/why/${Date.now()}-${cleanFileName}`;
+  return `experiences/${cleanExperienceSlug}/why/${Date.now()}-${crypto.randomUUID()}.${extension}`;
 }
 
 export async function POST(request: NextRequest) {
@@ -113,7 +122,7 @@ export async function POST(request: NextRequest) {
       bucket,
       path: buildExperienceVideoPath({
         experienceSlug,
-        fileName,
+        fileType,
       }),
       upsert: true,
     });

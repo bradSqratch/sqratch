@@ -15,6 +15,7 @@ import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { POST_BODY_MAX_LENGTH, POST_TITLE_MAX_LENGTH } from "@/lib/community-content-limits";
 
 type ExperienceResponse = {
   id: string;
@@ -256,12 +257,14 @@ export default function CreatorExperiencePostsPage({
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
                 placeholder="Optional post title"
+                maxLength={POST_TITLE_MAX_LENGTH}
                 className="border-edge/10 bg-inset/20 text-ink placeholder:text-copy-35"
               />
               <Textarea
                 value={body}
                 onChange={(event) => setBody(event.target.value)}
                 placeholder="Write the update you want to publish to this experience."
+                maxLength={POST_BODY_MAX_LENGTH}
                 className="min-h-[160px] border-edge/10 bg-inset/20 text-ink placeholder:text-copy-35"
               />
               <Button

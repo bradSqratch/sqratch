@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import bcryptjs from "bcryptjs";
@@ -11,6 +12,13 @@ type RequestedRole = "CREATOR" | "BRAND" | null;
 
 function optionalString(value: unknown) {
   return typeof value === "string" ? value : "";
+}
+
+function signupAccepted(email: string) {
+  return NextResponse.json(
+    { ok: true, message: "Signup successful. Please verify your email.", email },
+    { status: 201 },
+  );
 }
 
 async function handlePost(request: NextRequest) {
@@ -76,20 +84,32 @@ async function handlePost(request: NextRequest) {
       );
     }
 
+    // Hashed before the lookup so a registered address costs the same work.
+    const salt = await bcryptjs.genSalt(12);
+    const hashedPassword = await bcryptjs.hash(cleanPassword, salt);
+
     const existingUser = await prisma.user.findUnique({
       where: { email: normalizedEmail },
-      select: { id: true, email: true },
+      select: { id: true },
     });
 
     if (existingUser) {
-      return NextResponse.json(
-        { error: "Email is already registered." },
-        { status: 409 }
-      );
+      // Same answer as a new signup; only the address owner learns the difference.
+      // Hashed: the shared limiter stores keys, which must not hold addresses.
+      const addressKey = createHash("sha256").update(normalizedEmail).digest("hex");
+      const notice = await sharedRateLimit(`signup-existing:${addressKey}`, 3, 60 * 60 * 1000);
+      if (notice.success) {
+        try {
+          const { sendExistingAccountEmail } = await import("@/helpers/mailer");
+          await sendExistingAccountEmail(normalizedEmail);
+        } catch {
+          console.warn("[auth/signup] Existing-account notice delivery failed", {
+            outcome: "delivery_failed",
+          });
+        }
+      }
+      return signupAccepted(normalizedEmail);
     }
-
-    const salt = await bcryptjs.genSalt(12);
-    const hashedPassword = await bcryptjs.hash(cleanPassword, salt);
 
     const created = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -155,14 +175,7 @@ async function handlePost(request: NextRequest) {
       });
     }
 
-    return NextResponse.json(
-      {
-        ok: true,
-        message: "Signup successful. Please verify your email.",
-        email: created.user.email,
-      },
-      { status: 201 }
-    );
+    return signupAccepted(created.user.email);
   } catch {
     console.error("[auth/signup] Error", { outcome: "request_failed" });
     return NextResponse.json(

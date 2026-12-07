@@ -81,7 +81,7 @@ describe("4. route-scoped response headers", () => {
     const sources = [...headersBlock.matchAll(/source:\s*"([^"]+)"/g)].map((m) => m[1]);
     assert.deepEqual(
       sources.sort(),
-      ["/:path*", "/commerce7/connect", "/commerce7/link"].sort(),
+      ["/:path*", "/((?!shopify$|commerce7/connect$|commerce7/link$).*)", "/commerce7/connect", "/commerce7/link"].sort(),
       "no other route may be added to this headers() list without deliberate review",
     );
   });
@@ -103,6 +103,14 @@ describe("4. route-scoped response headers", () => {
     const constBlock = headersBlock.match(/const noReferrerNoStore = \[[\s\S]*?\];/)?.[0] ?? "";
     assert.match(constBlock, /key:\s*"Referrer-Policy",\s*value:\s*"no-referrer"/);
     assert.match(constBlock, /key:\s*"Cache-Control",\s*value:\s*"no-store"/);
+  });
+
+  test("every other route is frame-protected, the CSP stays report-only and nothing is reported externally", () => {
+    const block = headersBlock.match(/source:\s*"\/\(\(\?!shopify\$\|commerce7\/connect\$\|commerce7\/link\$\)\.\*\)"[\s\S]*?headers:\s*\[[\s\S]*?\],/)?.[0] ?? "";
+    assert.match(block, /frame-ancestors 'self'/);
+    assert.match(block, /Content-Security-Policy-Report-Only/);
+    assert.doesNotMatch(block, /Cache-Control/);
+    assert.doesNotMatch(nextConfig, /report-uri|report-to/);
   });
 
   test("no wildcard frame-ancestors; global rule contains only no-referrer", () => {
