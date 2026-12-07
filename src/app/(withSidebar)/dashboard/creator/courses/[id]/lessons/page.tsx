@@ -14,6 +14,7 @@ import {
   LessonProductLinksSection,
   type LessonProductLinkItem,
 } from "@/components/creator/lesson-product-links-section";
+import { LessonCheckpointEditor } from "@/components/creator/lesson-checkpoint-editor";
 import { CreatorPageShell } from "@/components/creator/page-shell";
 import {
   deleteUploadedAsset,
@@ -43,6 +44,7 @@ type Lesson = {
   description: string | null;
   sortOrder: number;
   completionPointsReward: number;
+  participationPolicy?: "LEGACY_SELF_REPORTED" | "CHECKPOINT";
   videoSource: "YOUTUBE" | "UPLOAD";
   youtubeUrl: string | null;
   videoAssetUrl: string | null;
@@ -511,6 +513,13 @@ function EditableLessonCard({
         <LessonProductLinksSection
           lessonId={lesson.id}
           linkedProducts={lesson.productLinks}
+          onChanged={onRefresh}
+        />
+        <LessonCheckpointEditor
+          lessonId={lesson.id}
+          participationPolicy={lesson.participationPolicy ?? "LEGACY_SELF_REPORTED"}
+          rewardPoints={lesson.completionPointsReward}
+          disabled={disabled}
           onChanged={onRefresh}
         />
       </div>

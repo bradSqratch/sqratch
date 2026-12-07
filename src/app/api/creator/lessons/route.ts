@@ -133,6 +133,7 @@ export async function GET(request: NextRequest) {
         description: true,
         sortOrder: true,
         completionPointsReward: true,
+        participationPolicy: true,
         videoSource: true,
         youtubeUrl: true,
         videoUploadUrl: true,
@@ -169,6 +170,7 @@ export async function GET(request: NextRequest) {
           description: lesson.description,
           sortOrder: lesson.sortOrder,
           completionPointsReward: lesson.completionPointsReward,
+          participationPolicy: lesson.participationPolicy,
           videoSource: lesson.videoSource,
           youtubeUrl: lesson.youtubeUrl,
           videoAssetUrl,
@@ -410,6 +412,7 @@ export async function PATCH(request: NextRequest) {
       select: {
         id: true,
         courseId: true,
+        participationPolicy: true,
         videoUploadUrl: true,
         videoStorageBucket: true,
         videoStoragePath: true,
@@ -427,6 +430,20 @@ export async function PATCH(request: NextRequest) {
 
     if (!existing) {
       return NextResponse.json({ error: "Lesson not found." }, { status: 404 });
+    }
+
+    // The participation policy only moves one way, through the checkpoint switch route.
+    // This route never writes it; a request that names a different policy is refused.
+    if (body?.participationPolicy !== undefined && body.participationPolicy !== existing.participationPolicy) {
+      return NextResponse.json(
+        {
+          error:
+            existing.participationPolicy === "CHECKPOINT"
+              ? "A lesson cannot be moved back to self-reported completion."
+              : "Use the checkpoint switch to change how this lesson is rewarded.",
+        },
+        { status: 400 },
+      );
     }
 
     let videoReference: LessonVideoStorageReference | null = null;

@@ -14,8 +14,14 @@ import {
   getErrorMessage,
 } from "@/components/experience/client-utils";
 import { ExperienceShell, GatePanel, LoadingView, ErrorView, PageCard } from "@/components/experience/experience-shell";
+import { LessonCheckpoint } from "@/components/experience/lesson-checkpoint";
 import type { ExperienceShellData } from "@/components/experience/types";
 import { Button } from "@/components/ui/button";
+import {
+  lessonRewardLine,
+  type ClaimStatus,
+  type ParticipationPolicy,
+} from "@/lib/checkpoint-copy";
 import {
   isSafeClickPathSegment,
   parsePublicLessonProducts,
@@ -78,7 +84,13 @@ type LessonResponse = {
     videoSource: "YOUTUBE" | "UPLOAD";
     youtubeUrl: string | null;
     videoAssetUrl: string | null;
+    participationPolicy?: ParticipationPolicy;
+    completionPointsReward?: number;
+    claimStatus?: ClaimStatus | null;
   };
+  participationPolicy?: ParticipationPolicy;
+  completionPointsReward?: number;
+  claimStatus?: ClaimStatus | null;
   previousLesson: {
     id: string;
     title: string;
@@ -506,6 +518,12 @@ export function ExperienceLessonClient({
     return <ErrorView message={error || "Lesson not found."} />;
   }
 
+  const policy: ParticipationPolicy =
+    data.participationPolicy ?? data.lesson.participationPolicy ?? "LEGACY_SELF_REPORTED";
+  const rewardPoints = data.completionPointsReward ?? data.lesson.completionPointsReward ?? 0;
+  const isOwner = data.experience.isCreatorOwner === true;
+  const rewardLine = lessonRewardLine({ policy, points: rewardPoints, isOwner });
+
   return (
     <ExperienceShell
       experience={data.experience}
@@ -610,10 +628,26 @@ export function ExperienceLessonClient({
                   className="aspect-video w-full overflow-hidden rounded-3xl border border-edge/10 bg-black"
                 />
               )}
+
+              {rewardLine ? (
+                <p className="text-sm font-medium text-copy-70">{rewardLine}</p>
+              ) : null}
             </div>
           </PageCard>
 
           <div className="space-y-6">
+            {policy === "CHECKPOINT" ? (
+              <LessonCheckpoint
+                experienceSlug={experienceSlug}
+                lessonId={lessonId}
+                points={rewardPoints}
+                isLoggedIn={data.experience.isLoggedIn === true}
+                isOwner={isOwner}
+                claimStatus={data.claimStatus ?? data.lesson.claimStatus ?? null}
+                returnTo={`/x/${experienceSlug}/lessons/${lessonId}`}
+              />
+            ) : null}
+
             <PageCard>
               <h3 className="text-xl font-semibold">Progress</h3>
               <p className="mt-3 text-sm text-copy-65">

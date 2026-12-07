@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getExperienceAccessContext } from "@/lib/experience-access";
 import { getAuthorizedLessonVideoUrl } from "@/lib/lesson-video-playback";
 import { mintCampaignReturnToken } from "@/lib/public-experience-entry";
+import { getLearnerLessonState } from "@/lib/learning-awards";
 import prisma from "@/lib/prisma";
 
 const PRIVATE_NO_STORE_HEADERS = {
@@ -39,6 +40,8 @@ export async function GET(
         title: true,
         description: true,
         sortOrder: true,
+        participationPolicy: true,
+        completionPointsReward: true,
         videoSource: true,
         youtubeUrl: true,
         videoUploadUrl: true,
@@ -75,6 +78,10 @@ export async function GET(
       courseId: lesson.course.id,
       experienceSlug: access.experience.slug,
     });
+    // The viewer's own claim state only; checkpoint questions and answers come from the checkpoint route.
+    const claimStatus = access.viewer.userId
+      ? (await getLearnerLessonState({ userId: access.viewer.userId, lessonId: lesson.id })).claimStatus
+      : null;
     const lessonIndex = lesson.course.lessons.findIndex(
       (item) => item.id === lesson.id,
     );
@@ -128,6 +135,9 @@ export async function GET(
             id: lesson.id,
             title: lesson.title,
             description: lesson.description,
+            participationPolicy: lesson.participationPolicy,
+            completionPointsReward: lesson.completionPointsReward,
+            claimStatus,
             videoSource: lesson.videoSource,
             youtubeUrl: canAccess ? lesson.youtubeUrl : null,
             videoAssetUrl,

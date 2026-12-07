@@ -13,10 +13,7 @@ import {
 } from "@/lib/session";
 import { resolveValidatedPublicCampaignContext } from "@/lib/campaign-context";
 import { raiseLessonProgress } from "@/lib/lesson-progress";
-import {
-  awardLessonCompletionPoints,
-  awardCourseCompletionPoints,
-} from "@/lib/points";
+import { settleCourseAward, settleLessonAward } from "@/lib/learning-awards";
 
 function buildProgressWhere(
   userId: string | null,
@@ -318,6 +315,7 @@ export async function POST(request: NextRequest) {
         title: true,
         isActive: true,
         courseId: true,
+        participationPolicy: true,
         course: {
           select: {
             id: true,
@@ -403,26 +401,38 @@ export async function POST(request: NextRequest) {
 
     // Raise-only write: the stored position never decreases and a completed
     // lesson never reverts, even when a sign-in transfer or another tab writes
-    // the same row at the same time.
+    // the same row at the same time. A CHECKPOINT lesson is completed only by a
+    // correct answer, so watching it never marks it (earlier completions stay).
     const progress = await raiseLessonProgress(
       prisma,
       access.viewer.userId
         ? { userId: access.viewer.userId }
         : { sessionId },
-      { lessonId, lastPositionSeconds, isCompleted },
+      {
+        lessonId,
+        lastPositionSeconds,
+        isCompleted: isCompleted && lesson.participationPolicy === "LEGACY_SELF_REPORTED",
+      },
     );
 
     // Award creator-configured completion rewards for logged-in users only.
     // Anonymous completions are rewarded later, on progress merge. Awards are
     // idempotent per (user, lesson/course) via the ledger, so retries and repeat
     // POSTs never double-award. Failures here must not block the progress save.
-    if (access.viewer.userId && progress.isCompleted && !access.isCreatorOwner) {
+    // A CHECKPOINT lesson never rewards a watched video: it pays on a
+    // correct checkpoint answer (the service enforces this too).
+    if (
+      access.viewer.userId &&
+      progress.isCompleted &&
+      !access.isCreatorOwner &&
+      lesson.participationPolicy === "LEGACY_SELF_REPORTED"
+    ) {
       try {
-        await awardLessonCompletionPoints({
+        await settleLessonAward({
           userId: access.viewer.userId,
           lessonId,
         });
-        await awardCourseCompletionPoints({
+        await settleCourseAward({
           userId: access.viewer.userId,
           courseId: lesson.courseId,
         });
