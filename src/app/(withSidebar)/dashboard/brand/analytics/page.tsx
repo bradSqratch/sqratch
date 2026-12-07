@@ -4,6 +4,7 @@ import { DateBasisNotes, DateBasisSelect } from "@/components/commerce/date-basi
 import { parseOrderDateBasis, type OrderDateBasis } from "@/lib/commerce/order-date-basis";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useUrlFilters } from "@/hooks/use-url-filters";
+import { FunnelStageCounts } from "@/components/analytics/funnel-stage-counts";
 import Link from "next/link";
 import { BrandPageShell } from "@/components/brand/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
@@ -411,6 +412,11 @@ export default function BrandAnalyticsPage() {
           </PageCard>}
         </>
       ) : null}
+
+      <FunnelStageCounts
+        endpoint="/api/brand/analytics/funnel"
+        filters={{ dateFrom: filters.dateFrom, dateTo: filters.dateTo, dateBasis, campaignId: filters.campaignId }}
+      />
 
       <CommerceClickSection data={commerce} error={commerceError} campaignFilterId={filters.campaignId} />
 
