@@ -111,7 +111,11 @@ export async function releaseLessonVideos(
   const attached = await tx.stagedAsset.findMany({ where: { lessonId, status: "ATTACHED" } });
   for (const row of attached) {
     if (same(row, keep)) continue;
-    if (await otherLessonReferences(tx, row, lessonId)) continue;
+    if (await otherLessonReferences(tx, row, lessonId)) {
+      // Another lesson still plays it: drop this lesson's claim so that lesson can release it later.
+      await tx.stagedAsset.updateMany({ where: { id: row.id, status: "ATTACHED", lessonId }, data: { lessonId: null } });
+      continue;
+    }
     const result = await tx.stagedAsset.updateMany({
       where: { id: row.id, status: "ATTACHED", lessonId },
       data: { status: "CLEANUP_CLAIMED", cleanupClaimedAt: now },
@@ -121,7 +125,15 @@ export async function releaseLessonVideos(
 
   if (legacyOld && !same(legacyOld, keep)) {
     const existing = await tx.stagedAsset.findUnique({ where: { bucket_path: legacyOld } });
-    // A row means it was handled above, or belongs to another lesson: never insert over it.
+    // A shared object whose first lesson already let go has no lesson id: claim it here.
+    if (existing?.status === "ATTACHED" && existing.lessonId === null && !(await otherLessonReferences(tx, existing, lessonId))) {
+      const result = await tx.stagedAsset.updateMany({
+        where: { id: existing.id, status: "ATTACHED", lessonId: null },
+        data: { status: "CLEANUP_CLAIMED", cleanupClaimedAt: now },
+      });
+      if (result.count === 1) claimedIds.push(existing.id);
+    }
+    // Any other row was handled above, or belongs to another lesson: never insert over it.
     if (!existing && !(await otherLessonReferences(tx, legacyOld, lessonId))) {
       await tx.stagedAsset.createMany({
         data: [{ ...legacyOld, kind: STAGED_ASSET_KIND, ownerUserId, courseId: courseIdFromPath(legacyOld.path), lessonId, status: "CLEANUP_CLAIMED", cleanupClaimedAt: now }],
@@ -219,7 +231,8 @@ export async function settleClaimedAssets(db: PrismaClient, ids: string[], delet
 export type SweepResult = { claimedStale: number; deleted: number; failed: number; exhausted: number };
 
 /**
- * One bounded sweep: claim abandoned uploads (STAGED past the age limit), then
+ * One bounded sweep: claim abandoned uploads (STAGED past the age limit) and
+ * objects no lesson uses any more, then
  * delete a batch of claimed objects. Safe to run concurrently or repeatedly;
  * deleting an already-deleted object is a no-op. Rows that keep failing stop
  * being retried after MAX_CLEANUP_ATTEMPTS and stay visible with `lastError`.
@@ -263,6 +276,28 @@ export async function sweepStagedAssets(
     });
   }
   const claimed = { count: claimedStale };
+
+  // A shared object whose lessons all let go (together, or in one account deletion) is left
+  // attached to no lesson. Claim it once nothing references it.
+  const unowned = await db.stagedAsset.findMany({
+    where: { status: "ATTACHED", lessonId: null, attachedAt: { lt: cutoff } },
+    orderBy: { attachedAt: "asc" },
+    take: batchSize,
+    select: { id: true, bucket: true, path: true },
+  });
+  for (const row of unowned) {
+    claimed.count += await db.$transaction(async (tx) => {
+      const referenced =
+        (await tx.lesson.findFirst({ where: { videoStorageBucket: row.bucket, videoStoragePath: row.path }, select: { id: true } })) ||
+        (await otherLessonReferences(tx, row));
+      const result = await tx.stagedAsset.updateMany({
+        where: { id: row.id, status: "ATTACHED", lessonId: null },
+        // Still in use: look again after another age period, behind the other rows.
+        data: referenced ? { attachedAt: now } : { status: "CLEANUP_CLAIMED", cleanupClaimedAt: now },
+      });
+      return referenced ? 0 : result.count;
+    });
+  }
 
   const rows = await db.stagedAsset.findMany({
     where: { status: "CLEANUP_CLAIMED", attempts: { lt: maxAttempts } },

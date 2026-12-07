@@ -3,7 +3,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getExperienceAccessContext, getViewerContext } from "@/lib/experience-access";
 import prisma from "@/lib/prisma";
 import { resolveActiveBrandContext } from "@/lib/brand-context";
+import { COMMENT_BODY_MAX_LENGTH } from "@/lib/community-content-limits";
 
+// Moderation rights only. A comment's own author is checked per comment in GET.
 async function canDeleteComment(options: {
   viewerUserId: string;
   viewerRole?: string;
@@ -103,7 +105,7 @@ export async function GET(
         .map((item) => item.campaign.brandId)
         .filter((id): id is string => Boolean(id));
 
-    const canDelete = await canDeleteComment({
+    const canModerate = await canDeleteComment({
       viewerUserId: access.viewer.userId!,
       viewerRole: access.viewer.session?.user?.role,
       experienceCreatorUserId: post.experience.creator.userId,
@@ -119,7 +121,7 @@ export async function GET(
           id: comment.user.id,
           name: publicDisplayName(comment.user),
         },
-        canDelete,
+        canDelete: canModerate || comment.user.id === access.viewer.userId,
       })),
     });
   } catch (error) {
@@ -149,6 +151,13 @@ export async function POST(
     if (!content) {
       return NextResponse.json(
         { error: "Comment body is required." },
+        { status: 400 },
+      );
+    }
+
+    if (content.length > COMMENT_BODY_MAX_LENGTH) {
+      return NextResponse.json(
+        { error: `Comment must be ${COMMENT_BODY_MAX_LENGTH} characters or fewer.` },
         { status: 400 },
       );
     }
@@ -208,18 +217,6 @@ export async function POST(
       },
     });
 
-    const brandIds =
-      post.experience.campaigns
-        .map((item) => item.campaign.brandId)
-        .filter((id): id is string => Boolean(id));
-
-    const canDelete = await canDeleteComment({
-      viewerUserId: viewer.userId,
-      viewerRole: viewer.session?.user?.role,
-      experienceCreatorUserId: post.experience.creator.userId,
-      brandIds,
-    });
-
     return NextResponse.json(
       {
         data: {
@@ -230,7 +227,7 @@ export async function POST(
             id: comment.user.id,
             name: publicDisplayName(comment.user),
           },
-          canDelete,
+          canDelete: true,
         },
       },
       { status: 201 },

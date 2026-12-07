@@ -147,6 +147,12 @@ The default limiter is a bounded in-memory best-effort limiter, per server insta
 
 QR scans, analytics collection, waitlist and Shopify OAuth start stay in memory on purpose (hot or low-risk paths). Apply the migration before setting the variable. The sign-in throttle takes the client address from `x-vercel-forwarded-for` or `x-real-ip` only when `VERCEL` is set (the platform overwrites them) and otherwise from the LAST `x-forwarded-for` hop; the per-account ceiling counts only attempts that passed the per-address limits; sign-up, resend and recovery limits still read the first `x-forwarded-for` entry, which is only trustworthy behind a proxy that overwrites the header (Vercel does). No Redis/KV service is configured or needed at the current scale.
 
+## Brand context
+
+| Variable | Default | Effect |
+|---|---|---|
+| `REQUIRE_EXPECTED_BRAND_HEADER` | unset | `true` refuses brand mutations that do not send `x-sqratch-expected-brand` (428, "Reload this page"). Every current in-app caller sends it; enable once tabs older than the release have been reloaded. It detects stale pages and never grants access. |
+
 ## Authentication hardening
 
 Verification challenges expire after 10 minutes and are exhausted after five failed codes. Resending replaces the previous challenge. The migration `20260716120000_harden_auth_sessions_and_verification` invalidates legacy outstanding challenges because plaintext six-digit values cannot be converted safely; affected unverified users must request a new code. Password creation and changes use the shared 8–72 character letter-and-number policy, and changing a password revokes existing JWT sessions through `User.sessionVersion`.

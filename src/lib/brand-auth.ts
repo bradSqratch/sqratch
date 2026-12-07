@@ -103,7 +103,16 @@ export function getBrandContextFailure(context: BrandAdminContext | null) {
 export function assertExpectedBrand(request: Request, context: Pick<BrandAdminContext, "membership" | "selectionRequired">) {
   const expectedBrandId = request.headers.get("x-sqratch-expected-brand");
   const activeBrand = context.membership?.brand;
-  if (!expectedBrandId || !activeBrand || expectedBrandId === activeBrand.id) return null;
+  if (!activeBrand || expectedBrandId === activeBrand.id) return null;
+  if (!expectedBrandId) {
+    // Off by default: tabs opened before every page sent the header would fail to save.
+    if (process.env.REQUIRE_EXPECTED_BRAND_HEADER !== "true") return null;
+    return {
+      status: 428 as const,
+      code: "BRAND_CONTEXT_REQUIRED" as const,
+      error: "Reload this page, then try again. It did not say which brand it was opened for.",
+    };
+  }
   return {
     status: 409 as const,
     code: "BRAND_CONTEXT_MISMATCH" as const,

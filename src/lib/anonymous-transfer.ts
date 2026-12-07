@@ -1,10 +1,7 @@
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
-import {
-  awardCourseCompletionPoints,
-  awardLessonCompletionPoints,
-  awardQrScanPoint,
-} from "@/lib/points";
+import { awardQrScanPoint } from "@/lib/points";
+import { settleOutstandingLearningAwards } from "@/lib/learning-awards";
 import { redeemQrCodeForUser } from "@/lib/qr-redemption";
 import { raiseLessonProgress } from "@/lib/lesson-progress";
 import { isValidSessionId } from "@/lib/session-id";
@@ -240,73 +237,8 @@ async function awardQrPointOnce(tx: Tx, userId: string, qrCodeId: string): Promi
 }
 
 /**
- * Pays completion rewards the account has earned but not been paid. Derived
- * entirely from committed account rows, so a later call completes whatever an
- * earlier failed call could not. Eligibility (active content, published
- * experience, creator is not the learner) is applied here to keep the scan
- * small and again, authoritatively, inside the award helpers.
+ * Pays completion rewards the account has earned but not been paid (LEGACY lessons
+ * from `isCompleted`, CHECKPOINT lessons from qualifications). The rules live in
+ * `learning-awards.ts`; this name is kept for the sign-in and verification callers.
  */
-export async function settleOutstandingCompletionAwards(
-  userId: string,
-  onError: (error: unknown) => void = () => undefined,
-): Promise<number> {
-  const visible = {
-    isActive: true,
-    experience: { isActive: true, creator: { userId: { not: userId } } },
-  } as const;
-  let awarded = 0;
-
-  const lessonRows = await prisma.lessonProgress.findMany({
-    where: {
-      userId,
-      isCompleted: true,
-      lesson: { isActive: true, completionPointsReward: { gt: 0 }, course: visible },
-    },
-    select: { lessonId: true },
-  });
-  const lessonIds = [...new Set(lessonRows.map((row) => row.lessonId))];
-  if (lessonIds.length) {
-    const paid = await prisma.pointTransaction.findMany({
-      where: { userId, idempotencyKey: { in: lessonIds.map((id) => `lesson-completion:${id}`) } },
-      select: { idempotencyKey: true },
-    });
-    const paidKeys = new Set(paid.map((row) => row.idempotencyKey));
-    for (const lessonId of lessonIds) {
-      if (paidKeys.has(`lesson-completion:${lessonId}`)) continue;
-      try {
-        const outcome = await awardLessonCompletionPoints({ userId, lessonId });
-        if (outcome.applied) awarded += 1;
-      } catch (error) {
-        onError(error);
-      }
-    }
-  }
-
-  const courseRows = await prisma.lessonProgress.findMany({
-    where: {
-      userId,
-      isCompleted: true,
-      lesson: { isActive: true, course: { ...visible, completionPointsReward: { gt: 0 } } },
-    },
-    select: { lesson: { select: { courseId: true } } },
-  });
-  const courseIds = [...new Set(courseRows.map((row) => row.lesson.courseId))];
-  if (courseIds.length) {
-    const paid = await prisma.pointTransaction.findMany({
-      where: { userId, idempotencyKey: { in: courseIds.map((id) => `course-completion:${id}`) } },
-      select: { idempotencyKey: true },
-    });
-    const paidKeys = new Set(paid.map((row) => row.idempotencyKey));
-    for (const courseId of courseIds) {
-      if (paidKeys.has(`course-completion:${courseId}`)) continue;
-      try {
-        const outcome = await awardCourseCompletionPoints({ userId, courseId });
-        if (outcome.applied) awarded += 1;
-      } catch (error) {
-        onError(error);
-      }
-    }
-  }
-
-  return awarded;
-}
+export const settleOutstandingCompletionAwards = settleOutstandingLearningAwards;

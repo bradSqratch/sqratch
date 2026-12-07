@@ -162,10 +162,12 @@ function SimpleOverviewCard({
   title,
   value,
   hint,
+  href,
 }: {
   title: string;
   value: React.ReactNode;
   hint?: string;
+  href?: string;
 }) {
   const textValue = typeof value === "string" ? value : null;
   const isLongText = textValue ? textValue.length > 10 : false;
@@ -173,7 +175,7 @@ function SimpleOverviewCard({
     ? `mt-3 ${isLongText ? "text-base tracking-wide" : "text-xl"} font-semibold leading-snug text-ink break-words`
     : "mt-3 text-3xl font-bold tracking-tight text-ink";
 
-  return (
+  const card = (
     <Card className="rounded-2xl border border-edge/10 bg-glass-5 backdrop-blur-xl shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_20px_70px_rgba(0,0,0,0.35)]">
       <CardContent className="p-6">
         <div className="text-sm font-semibold text-copy-75">{title}</div>
@@ -181,6 +183,14 @@ function SimpleOverviewCard({
         {hint ? <div className="mt-2 text-xs text-copy-55">{hint}</div> : null}
       </CardContent>
     </Card>
+  );
+
+  if (!href) return card;
+
+  return (
+    <Link href={href} className="block rounded-2xl transition-opacity hover:opacity-90">
+      {card}
+    </Link>
   );
 }
 
@@ -196,6 +206,12 @@ export default function DashboardPage() {
   // NEW: unified summary
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [activeBrandRequired, setActiveBrandRequired] = useState(false);
+  // Full unlocked-experience list, loaded on demand by the "View all" control.
+  const [allExperiences, setAllExperiences] = useState<
+    NonNullable<DashboardSummary["unlockedExperiences"]> | null
+  >(null);
+  const [allExperiencesLoading, setAllExperiencesLoading] = useState(false);
+  const [allExperiencesError, setAllExperiencesError] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -225,6 +241,7 @@ export default function DashboardPage() {
         "/api/me/dashboard-summary",
       );
       setSummary(res.data.data);
+      setAllExperiences(null);
     } catch (err) {
       const responseData = axios.isAxiosError(err)
         ? (err.response?.data as { code?: string } | undefined)
@@ -239,6 +256,22 @@ export default function DashboardPage() {
       }
       console.error("Failed to load dashboard summary", err);
       setErrorMsg("Failed to load dashboard summary.");
+    }
+  }, []);
+
+  const loadAllExperiences = useCallback(async () => {
+    setAllExperiencesLoading(true);
+    setAllExperiencesError(null);
+    try {
+      const res = await axios.get<{ data: { unlockedExperiences: NonNullable<DashboardSummary["unlockedExperiences"]> } }>(
+        "/api/me/dashboard-summary?unlocked=all",
+      );
+      setAllExperiences(res.data.data.unlockedExperiences);
+    } catch (err) {
+      console.error("Failed to load all unlocked experiences", err);
+      setAllExperiencesError("Could not load all experiences. Try again.");
+    } finally {
+      setAllExperiencesLoading(false);
     }
   }, []);
 
@@ -527,7 +560,7 @@ export default function DashboardPage() {
         ) : null}
 
         {summary.role === "CREATOR" ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
             <SimpleOverviewCard
               title="Experiences"
               value={summaryCards.experiencesCount ?? 0}
@@ -535,10 +568,17 @@ export default function DashboardPage() {
             <SimpleOverviewCard
               title="Drafts"
               value={summaryCards.draftsCount ?? 0}
+              href="/dashboard/creator/experiences"
+            />
+            <SimpleOverviewCard
+              title="Drafts with campaigns"
+              value={summaryCards.draftsWithCampaignsCount ?? 0}
+              href="/dashboard/creator/experiences"
             />
             <SimpleOverviewCard
               title="Unanswered Q&A"
               value={summaryCards.unansweredQACount ?? 0}
+              href="/dashboard/creator/qa"
             />
             <SimpleOverviewCard title="Views" value={summaryCards.views ?? 0} />
           </div>
@@ -593,7 +633,7 @@ export default function DashboardPage() {
                 ) : (
                   <>
                     <ul className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      {(summary.unlockedExperiences ?? []).map((experience) => (
+                      {(allExperiences ?? summary.unlockedExperiences ?? []).map((experience) => (
                         <li key={experience.slug}>
                           <Link
                             href={experience.href}
@@ -607,10 +647,25 @@ export default function DashboardPage() {
                         </li>
                       ))}
                     </ul>
-                    {(summary.unlockedExperiencesTotal ?? 0) > (summary.unlockedExperiences ?? []).length ? (
+                    {(summary.unlockedExperiencesTotal ?? 0) > (allExperiences ?? summary.unlockedExperiences ?? []).length ? (
                       <div className="mt-3 text-xs text-copy-55">
-                        Showing {(summary.unlockedExperiences ?? []).length} of {summary.unlockedExperiencesTotal} unlocked experiences.
+                        Showing {(allExperiences ?? summary.unlockedExperiences ?? []).length} of {summary.unlockedExperiencesTotal} unlocked experiences.
                       </div>
+                    ) : null}
+                    {allExperiences === null && (summary.unlockedExperiencesTotal ?? 0) > (summary.unlockedExperiences ?? []).length ? (
+                      <button
+                        type="button"
+                        onClick={() => void loadAllExperiences()}
+                        disabled={allExperiencesLoading}
+                        className="mt-2 text-xs font-medium text-ink underline disabled:opacity-60"
+                      >
+                        {allExperiencesLoading ? "Loading..." : `View all ${summary.unlockedExperiencesTotal} experiences`}
+                      </button>
+                    ) : null}
+                    {allExperiencesError ? (
+                      <p role="alert" className="mt-2 text-xs text-red-700 dark:text-red-300">
+                        {allExperiencesError}
+                      </p>
                     ) : null}
                   </>
                 )}

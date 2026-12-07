@@ -5,6 +5,7 @@ import {
   fetchJson,
   getErrorMessage,
 } from "@/components/experience/client-utils";
+import { AuditHistory } from "@/components/admin/audit-history";
 import { Button } from "@/components/ui/button";
 import { isValidEmail } from "@/lib/email-validation";
 import { Input } from "@/components/ui/input";
@@ -831,6 +832,13 @@ export default function AdminUserManagementPage() {
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {editForm && (
+            <div className="space-y-2 border-t border-edge/10 pt-4">
+              <p className="text-xs uppercase tracking-[0.18em] text-copy-50">Admin history</p>
+              <AuditHistory targetType="USER" targetId={editForm.id} />
             </div>
           )}
 

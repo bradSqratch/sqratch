@@ -13,6 +13,21 @@ test("expected brand is optional but cannot select a different brand", () => {
   assert.deepEqual(assertExpectedBrand(request("private-id"), context), { status: 409, code: "BRAND_CONTEXT_MISMATCH", expectedBrandId: "private-id", activeBrand: { id: "b", name: "Brand B" } });
 });
 
+test("when the owner makes the header mandatory, a missing header is refused with a clear message", () => {
+  process.env.REQUIRE_EXPECTED_BRAND_HEADER = "true";
+  try {
+    const refused = assertExpectedBrand(request(), context);
+    assert.equal(refused?.status, 428);
+    assert.equal(refused?.code, "BRAND_CONTEXT_REQUIRED");
+    assert.equal(assertExpectedBrand(request("b"), context), null);
+    assert.equal(assertExpectedBrand(request("a"), context)?.status, 409);
+    // No active brand yet: the selection flow must still work.
+    assert.equal(assertExpectedBrand(request(), { membership: null, selectionRequired: true }), null);
+  } finally {
+    delete process.env.REQUIRE_EXPECTED_BRAND_HEADER;
+  }
+});
+
 test("stale brand is rejected before a commerce mutation", async () => {
   let writes = 0;
   const response = await commerce7DisconnectPostImpl({ getContext: async () => context, disconnect: async () => { writes++; throw new Error("unexpected write"); } }, "connection", request("a"));

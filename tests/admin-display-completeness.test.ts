@@ -110,7 +110,7 @@ test("both admin user list routes return the membership total next to the three-
     "@/lib/prisma": { __esModule: true, default: db },
     "next-auth/next": { getServerSession: async () => ({ user: { role: "ADMIN" } }) },
     "@/app/api/auth/[...nextauth]/options": { authOptions: {} },
-    bcryptjs: {}, "@/lib/auth/email-verification": {}, "@/lib/password-policy": {}, "@/lib/admin-auth": { normalizeUserRole: () => null }, "@/lib/prisma-errors": {},
+    bcryptjs: {}, "@/lib/auth/email-verification": {}, "@/lib/password-policy": {}, "@/lib/admin-auth": { normalizeUserRole: () => null }, "@/lib/prisma-errors": {}, "@/lib/admin-audit": {},
   });
   for (const response of [await usersRoute.GET({ nextUrl: { searchParams: new URLSearchParams() } } as unknown as Request), await siblingRoute.GET(new Request("https://example.test/api"))]) {
     assert.equal(response.status, 200);

@@ -131,7 +131,7 @@ npx tsx scripts/backfill-commerce-connections.ts --apply         # writes
 npx tsx scripts/backfill-commerce-connections.ts --apply --limit=50
 ```
 
-- **Defaults to dry-run.** Writing requires the explicit `--apply` flag (`const apply = process.argv.includes("--apply"); const dryRun = !apply;`), matching the existing convention in `scripts/import-legacy-printed-stickers.ts`. A dry run only logs which brands *would* be synced (`brand.id` + shop domain) and never calls the writer function at all — not even indirectly.
+- **Defaults to dry-run.** Writing requires the explicit `--apply` flag (`const apply = process.argv.includes("--apply"); const dryRun = !apply;`). A dry run only logs which brands *would* be synced (`brand.id` + shop domain) and never calls the writer function at all — not even indirectly.
 - `--limit=<n>` caps how many brands are processed (must be a positive integer, or the script throws before doing anything).
 - Selects every `Brand` where `shopifyShopDomain` is not null, ordered by `id`, and — in apply mode — calls `syncShopifyCommerceConnectionForBrand(brand.id)` for each (the exact same function the Phase-1 dual-write calls at install time).
 - **Idempotent.** The underlying upsert is keyed on `CommerceConnection`'s `@@unique([provider, externalAccountId])` constraint, so re-running the script against an already-synced brand always resolves to `"updated"` for that brand, never a duplicate `"created"` row. This is verified in `tests/commerce-connection-compatibility.test.ts` test 14 ("Backfill idempotency").

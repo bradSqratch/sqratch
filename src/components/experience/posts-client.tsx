@@ -8,6 +8,7 @@ import { ConfirmDestructive } from "@/components/confirm-destructive";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { COMMENT_BODY_MAX_LENGTH, POST_BODY_MAX_LENGTH, POST_TITLE_MAX_LENGTH } from "@/lib/community-content-limits";
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 
 type PostsResponse = {
@@ -233,6 +234,7 @@ function PostCard({
             value={commentDraft}
             onChange={(event) => setCommentDraft(event.target.value)}
             placeholder="Add a comment"
+            maxLength={COMMENT_BODY_MAX_LENGTH}
             className="min-h-[110px] border-edge/10 bg-inset/25 text-ink placeholder:text-copy-35"
           />
           <Button
@@ -365,12 +367,14 @@ export function ExperiencePostsClient({
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
                   placeholder="Post title (optional)"
+                  maxLength={POST_TITLE_MAX_LENGTH}
                   className="border-edge/10 bg-inset/25 text-ink placeholder:text-copy-35"
                 />
                 <Textarea
                   value={body}
                   onChange={(event) => setBody(event.target.value)}
                   placeholder="Write your update"
+                  maxLength={POST_BODY_MAX_LENGTH}
                   className="min-h-[160px] border-edge/10 bg-inset/25 text-ink placeholder:text-copy-35"
                 />
                 <Button

@@ -4,6 +4,7 @@ import { DateBasisNotes, DateBasisSelect } from "@/components/commerce/date-basi
 import { parseOrderDateBasis, type OrderDateBasis } from "@/lib/commerce/order-date-basis";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useUrlFilters } from "@/hooks/use-url-filters";
+import { FunnelStageCounts } from "@/components/analytics/funnel-stage-counts";
 import { CreatorPageShell } from "@/components/creator/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard } from "@/components/experience/experience-shell";
@@ -420,6 +421,11 @@ export default function CreatorAnalyticsPage() {
           </PageCard>
         </>
       )}
+
+      <FunnelStageCounts
+        endpoint="/api/creator/analytics/funnel"
+        filters={{ dateFrom: filters.dateFrom, dateTo: filters.dateTo, dateBasis, experienceId: filters.experienceId }}
+      />
 
       <CommerceClickSection
         data={commerce}

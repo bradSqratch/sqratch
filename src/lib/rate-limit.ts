@@ -70,18 +70,39 @@ export function rateLimit(
   return { success: true, remaining: limit - entry.count, resetAt: entry.resetAt };
 }
 
+type HeaderSource =
+  | Record<string, unknown>
+  | { get(name: string): string | null | undefined };
+
 /**
- * Extract the best available IP address from a Next.js request.
- * Prefers x-forwarded-for (set by Vercel), falls back to x-real-ip.
- * Returns "unknown" if neither header is present (e.g., local dev without a proxy).
+ * The client address for rate limiting and throttling. This is the single resolver
+ * used by every IP-keyed limit (login throttle included). On Vercel it prefers the
+ * headers the platform sets itself (`x-vercel-forwarded-for`, `x-real-ip`); otherwise
+ * the LAST `x-forwarded-for` entry (added by the nearest proxy), since a client can
+ * prepend entries to that header. Returns "unknown" when no address is available.
+ */
+export function clientIp(headers?: HeaderSource) {
+  const text = (name: string) => {
+    const value =
+      headers && typeof (headers as { get?: unknown }).get === "function"
+        ? (headers as { get(name: string): string | null | undefined }).get(name)
+        : (headers as Record<string, unknown> | undefined)?.[name];
+    return typeof value === "string" ? value.split(",").map((part) => part.trim()).filter(Boolean) : [];
+  };
+  // Platform-set headers are trustworthy only where the platform overwrites them (Vercel).
+  // Anywhere else a client could rotate them, so only the last forwarded hop is used.
+  if (process.env.VERCEL) {
+    const platform = text("x-vercel-forwarded-for")[0] || text("x-real-ip")[0];
+    if (platform) return platform;
+  }
+  return text("x-forwarded-for").at(-1) || "unknown";
+}
+
+/**
+ * Client IP for a Next.js request. Delegates to `clientIp`.
  */
 export function getRequestIp(req: { headers: { get(name: string): string | null } }): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) {
-    // x-forwarded-for can be "client, proxy1, proxy2" — take the first.
-    return forwarded.split(",")[0].trim();
-  }
-  return req.headers.get("x-real-ip") ?? "unknown";
+  return clientIp(req.headers);
 }
 
 /**

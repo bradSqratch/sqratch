@@ -33,6 +33,10 @@ model User {
   emailVerificationTokens   EmailVerificationToken[]
   passwordResetTokens       PasswordResetToken[]
   lessonProgress            LessonProgress[]
+  checkpointAttempts        LessonCheckpointAttempt[]
+  lessonQualifications      LessonQualification[]
+  courseQualifications      CourseQualification[]
+  legacyRewardClaims        LegacyRewardClaim[]
   pointTransactions         PointTransaction[]
   postComments              PostComment[]
   qrCodesCreated            QRCode[]                   @relation("QRCodeCreatedByUser")
@@ -51,6 +55,8 @@ model CreatorRequest {
   userId       String
   status       ApprovalStatus @default(PENDING)
   reason       String?
+  internalNote String?
+  reviewedAt   DateTime?
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
   reviewedById String?
@@ -63,6 +69,8 @@ model BrandRequest {
   userId            String
   status            ApprovalStatus @default(PENDING)
   reason            String?
+  internalNote      String?
+  reviewedAt        DateTime?
   createdAt         DateTime       @default(now())
   updatedAt         DateTime       @updatedAt
   proposedBrandName String?
@@ -70,6 +78,23 @@ model BrandRequest {
   reviewedById      String?
   reviewedBy        User?          @relation("BrandRequestReviewer", fields: [reviewedById], references: [id])
   user              User           @relation("BrandRequestOwner", fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Append-only record of admin decisions and access changes. actorId/targetId are
+/// plain strings (no foreign keys) so rows survive deleting the actor or target.
+model AdminAuditEvent {
+  id         String   @id @default(cuid())
+  actorId    String
+  action     String
+  targetType String
+  targetId   String
+  before     Json?
+  after      Json?
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  @@index([targetType, targetId, createdAt])
+  @@index([createdAt])
 }
 
 model CreatorProfile {
@@ -163,27 +188,27 @@ model Campaign {
 }
 
 model QRCodeBatch {
-  id            String    @id @default(cuid())
-  name          String
-  notes         String?
-  printedAt     DateTime?
-  isActive      Boolean   @default(true)
-  campaignId    String?
-  createdAt     DateTime  @default(now())
-  csvExportedAt DateTime?
+  id                    String    @id @default(cuid())
+  name                  String
+  notes                 String?
+  printedAt             DateTime?
+  isActive              Boolean   @default(true)
+  campaignId            String?
+  createdAt             DateTime  @default(now())
+  csvExportedAt         DateTime?
   /// Operational list hygiene only. Archiving never affects scanning,
   /// redemption, unlocks, ledger history, attribution or exports. It is
   /// deliberately separate from `isActive` and from any redemption stop.
-  archivedAt    DateTime?
-  archivedById  String?
+  archivedAt            DateTime?
+  archivedById          String?
   /// Stops NEW redemptions of this batch's codes. Distinct from archiving (list
   /// visibility) and deletion (only for unused codes). Never rewrites history.
   redemptionStoppedAt   DateTime?
   redemptionStoppedById String?
-  qrCodes       QRCode[]
-  campaign      Campaign? @relation(fields: [campaignId], references: [id])
-  archivedBy    User?     @relation("QRCodeBatchArchivedBy", fields: [archivedById], references: [id], onDelete: SetNull)
-  redemptionStoppedBy User? @relation("QRCodeBatchRedemptionStoppedBy", fields: [redemptionStoppedById], references: [id], onDelete: SetNull)
+  qrCodes               QRCode[]
+  campaign              Campaign? @relation(fields: [campaignId], references: [id])
+  archivedBy            User?     @relation("QRCodeBatchArchivedBy", fields: [archivedById], references: [id], onDelete: SetNull)
+  redemptionStoppedBy   User?     @relation("QRCodeBatchRedemptionStoppedBy", fields: [redemptionStoppedById], references: [id], onDelete: SetNull)
 
   @@index([campaignId])
 }
@@ -295,6 +320,7 @@ model Course {
   experience                Experience                 @relation(fields: [experienceId], references: [id], onDelete: Cascade)
   lessons                   Lesson[]
   commerceClickAttributions CommerceClickAttribution[]
+  qualifications            CourseQualification[]
 
   @@index([experienceId])
   @@index([access])
@@ -303,25 +329,32 @@ model Course {
 }
 
 model Lesson {
-  id                        String                     @id @default(cuid())
-  courseId                  String
-  title                     String
-  description               String?
-  sortOrder                 Int                        @default(0)
-  isActive                  Boolean                    @default(true)
-  completionPointsReward    Int                        @default(0)
-  videoSource               LessonVideoSource          @default(YOUTUBE)
-  youtubeUrl                String?
-  videoUploadUrl            String?
-  videoStorageBucket        String?
-  videoStoragePath          String?
-  createdAt                 DateTime                   @default(now())
-  updatedAt                 DateTime                   @updatedAt
-  analyticsEvents           AnalyticsEvent[]
-  course                    Course                     @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  campaignProducts          CampaignLessonProduct[]
-  progress                  LessonProgress[]
-  commerceClickAttributions CommerceClickAttribution[]
+  id                           String                     @id @default(cuid())
+  courseId                     String
+  title                        String
+  description                  String?
+  sortOrder                    Int                        @default(0)
+  isActive                     Boolean                    @default(true)
+  completionPointsReward       Int                        @default(0)
+  videoSource                  LessonVideoSource          @default(YOUTUBE)
+  youtubeUrl                   String?
+  videoUploadUrl               String?
+  videoStorageBucket           String?
+  videoStoragePath             String?
+  createdAt                    DateTime                   @default(now())
+  updatedAt                    DateTime                   @updatedAt
+  analyticsEvents              AnalyticsEvent[]
+  course                       Course                     @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  campaignProducts             CampaignLessonProduct[]
+  progress                     LessonProgress[]
+  commerceClickAttributions    CommerceClickAttribution[]
+  /// LEGACY_SELF_REPORTED rewards on the learner's own isCompleted report. CHECKPOINT
+  /// rewards only a correct answer to the published checkpoint. One-way: never back to legacy.
+  participationPolicy          LessonParticipationPolicy  @default(LEGACY_SELF_REPORTED)
+  participationPolicyChangedAt DateTime?
+  checkpoints                  LessonCheckpoint[]
+  qualifications               LessonQualification[]
+  legacyRewardClaims           LegacyRewardClaim[]
 
   @@index([courseId])
   @@index([courseId, isActive, sortOrder, createdAt])
@@ -348,6 +381,115 @@ model LessonProgress {
   @@index([lessonId])
   @@index([userId])
   @@index([sessionId])
+}
+
+enum LessonParticipationPolicy {
+  LEGACY_SELF_REPORTED
+  CHECKPOINT
+}
+
+enum LegacyRewardClaimStatus {
+  PENDING_REVIEW
+  GRANTED
+  DECLINED
+  SUPERSEDED
+}
+
+/// Immutable once created: a creator edit publishes the next version. Only `retiredAt`
+/// may change (null to a date). The correct answer lives in LessonCheckpointAnswer so
+/// ordinary reads of this table can never leak it.
+model LessonCheckpoint {
+  id             String                    @id @default(cuid())
+  lessonId       String
+  version        Int
+  prompt         String
+  /// string[2..6], validated in code.
+  options        Json
+  publishedAt    DateTime                  @default(now())
+  /// Exactly one null per lesson, enforced under the Lesson row lock.
+  retiredAt      DateTime?
+  lesson         Lesson                    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  answer         LessonCheckpointAnswer?
+  attempts       LessonCheckpointAttempt[]
+  qualifications LessonQualification[]
+
+  @@unique([lessonId, version])
+  @@index([lessonId, retiredAt])
+}
+
+/// The only place a checkpoint's correct answer is stored.
+model LessonCheckpointAnswer {
+  checkpointId       String           @id
+  correctOptionIndex Int
+  checkpoint         LessonCheckpoint @relation(fields: [checkpointId], references: [id], onDelete: Cascade)
+}
+
+model LessonCheckpointAttempt {
+  id           String           @id @default(cuid())
+  userId       String
+  /// Denormalized for per-lesson windows and audit.
+  lessonId     String
+  checkpointId String
+  isCorrect    Boolean
+  createdAt    DateTime         @default(now())
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  checkpoint   LessonCheckpoint @relation(fields: [checkpointId], references: [id], onDelete: Cascade)
+
+  @@index([userId, lessonId, createdAt])
+  @@index([checkpointId])
+}
+
+model LessonQualification {
+  id                String           @id @default(cuid())
+  userId            String
+  lessonId          String
+  checkpointId      String
+  checkpointVersion Int
+  qualifiedAt       DateTime         @default(now())
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson            Lesson           @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  checkpoint        LessonCheckpoint @relation(fields: [checkpointId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lessonId], name: "uq_lesson_qual", map: "uq_lesson_qual")
+  @@index([lessonId])
+}
+
+/// Evidence snapshot, written only in the same transaction as an applied
+/// `course-completion:{courseId}` ledger row.
+model CourseQualification {
+  id          String   @id @default(cuid())
+  userId      String
+  courseId    String
+  /// [{ lessonId, basis: "PROGRESS" | "QUALIFICATION" | "LEDGER" }] at award time.
+  lessonIds   Json
+  qualifiedAt DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId], name: "uq_course_qual", map: "uq_course_qual")
+  @@index([courseId])
+}
+
+/// A pre-switch completion that was not yet paid when the lesson moved to CHECKPOINT.
+/// An admin grants or declines it. decidedById/pointTransactionId have no foreign keys
+/// so they never block user deletion; the actor is kept in AdminAuditEvent.
+model LegacyRewardClaim {
+  id                       String                  @id @default(cuid())
+  userId                   String
+  lessonId                 String
+  status                   LegacyRewardClaimStatus @default(PENDING_REVIEW)
+  /// Copied from LessonProgress; null means unknown (never invented).
+  completedAt              DateTime?
+  decidedById              String?
+  decidedAt                DateTime?
+  pointTransactionId       String?
+  createdAt                DateTime                @default(now())
+  user                     User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson                   Lesson                  @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lessonId])
+  @@index([status, createdAt])
+  @@index([lessonId])
 }
 
 model Post {

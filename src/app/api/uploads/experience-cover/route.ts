@@ -4,6 +4,7 @@ import {
   getOwnedExperienceForCreator,
   slugifyValue,
 } from "@/lib/creator-auth";
+import { hasImageSignature } from "@/lib/image-signature";
 import { getMaxUploadBytes, uploadFileToStorage } from "@/lib/storage-upload";
 
 const ALLOWED_IMAGE_TYPES = new Set([
@@ -59,6 +60,13 @@ export async function POST(request: NextRequest) {
     if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
       return NextResponse.json(
         { error: "Only PNG, JPG, JPEG, and WEBP images are allowed." },
+        { status: 400 },
+      );
+    }
+
+    if (!(await hasImageSignature(file, file.type))) {
+      return NextResponse.json(
+        { error: "File contents do not match its image type." },
         { status: 400 },
       );
     }

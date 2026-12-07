@@ -7,6 +7,7 @@ import { issueEmailVerificationChallenge } from "@/lib/auth/email-verification";
 import { PASSWORD_POLICY_MESSAGE, validatePassword } from "@/lib/password-policy";
 import { normalizeUserRole } from "@/lib/admin-auth";
 import { isUniqueViolationOn } from "@/lib/prisma-errors";
+import { recordAdminAudit } from "@/lib/admin-audit";
 
 export async function GET(request: Request) {
   const session = await getServerSession(authOptions);
@@ -93,7 +94,7 @@ export async function GET(request: Request) {
 }
 
 export type CreateUserDeps = {
-  getSession: () => Promise<{ user?: { role?: string | null } } | null>;
+  getSession: () => Promise<{ user?: { id?: string | null; role?: string | null } } | null>;
   db: typeof prisma;
   sendVerificationEmail: (email: string, code: string) => Promise<void>;
 };
@@ -112,7 +113,8 @@ export async function POST(request: Request) {
 
 export async function createUserImpl(request: Request, deps: CreateUserDeps) {
   const session = await deps.getSession();
-  if (!session || session.user?.role !== "ADMIN") {
+  const actorId = session?.user?.id;
+  if (!session || session.user?.role !== "ADMIN" || !actorId) {
     return NextResponse.json({ error: "Admins only" }, { status: 403 });
   }
 
@@ -187,6 +189,15 @@ export async function createUserImpl(request: Request, deps: CreateUserDeps) {
           welcomeEligible: false,
         },
       );
+
+      await recordAdminAudit(tx, {
+        actorId,
+        action: "USER_CREATED",
+        targetType: "USER",
+        targetId: created.id,
+        before: null,
+        after: { role: created.role, isActive: created.isActive },
+      });
 
       return { user: created, code: challenge.code };
     });

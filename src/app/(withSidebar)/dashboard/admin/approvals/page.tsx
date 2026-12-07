@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { AdminPageShell } from "@/components/admin/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard } from "@/components/experience/experience-shell";
+import { AuditHistory } from "@/components/admin/audit-history";
+import { DecisionDialog, type DecisionTarget } from "@/components/admin/decision-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -49,6 +51,8 @@ type ApprovalHistoryItem = {
   requestType: "CREATOR" | "BRAND";
   status: "APPROVED" | "REJECTED";
   reason: string | null;
+  internalNote: string | null;
+  reviewedAt: string | null;
   createdAt: string;
   updatedAt: string;
   proposedBrandName: string | null;
@@ -89,8 +93,8 @@ function ApprovalNote({ reason }: { reason: string | null }) {
   );
 }
 
-async function submitDecision(url: string, action: "approve" | "reject") {
-  const response = await fetch(url, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+async function submitDecision(url: string, action: "approve" | "reject", text: { reason: string; internalNote: string }) {
+  const response = await fetch(url, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, reason: text.reason, internalNote: text.internalNote }) });
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 409 && body?.code === "REQUEST_ALREADY_DECIDED") throw new Error("REQUEST_ALREADY_DECIDED");
@@ -103,6 +107,7 @@ export default function AdminApprovalsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [processingKey, setProcessingKey] = useState<string | null>(null);
+  const [decision, setDecision] = useState<DecisionTarget | null>(null);
 
   useEffect(() => {
     void loadApprovals();
@@ -122,50 +127,28 @@ export default function AdminApprovalsPage() {
     }
   }
 
-  async function handleCreatorAction(
-    requestId: string,
-    action: "approve" | "reject",
+  async function handleDecision(
+    target: DecisionTarget,
+    text: { reason: string; internalNote: string },
   ) {
-    const key = `creator:${requestId}:${action}`;
+    const key = `${target.kind}:${target.requestId}:${target.action}`;
     setProcessingKey(key);
     setError(null);
 
     try {
-      await submitDecision(`/api/admin/approvals/creator/${requestId}`, action);
+      await submitDecision(`/api/admin/approvals/${target.kind}/${target.requestId}`, target.action, text);
+      setDecision(null);
       await loadApprovals();
     } catch (requestError) {
       if (requestError instanceof Error && requestError.message === "REQUEST_ALREADY_DECIDED") {
+        setDecision(null);
         await loadApprovals();
         setError("This request has already been decided.");
         return;
       }
+      setDecision(null);
       setError(
-        getErrorMessage(requestError, "Failed to process creator request."),
-      );
-    } finally {
-      setProcessingKey(null);
-    }
-  }
-
-  async function handleBrandAction(
-    requestId: string,
-    action: "approve" | "reject",
-  ) {
-    const key = `brand:${requestId}:${action}`;
-    setProcessingKey(key);
-    setError(null);
-
-    try {
-      await submitDecision(`/api/admin/approvals/brand/${requestId}`, action);
-      await loadApprovals();
-    } catch (requestError) {
-      if (requestError instanceof Error && requestError.message === "REQUEST_ALREADY_DECIDED") {
-        await loadApprovals();
-        setError("This request has already been decided.");
-        return;
-      }
-      setError(
-        getErrorMessage(requestError, "Failed to process brand request."),
+        getErrorMessage(requestError, `Failed to process ${target.kind} request.`),
       );
     } finally {
       setProcessingKey(null);
@@ -253,13 +236,11 @@ export default function AdminApprovalsPage() {
                             processingKey !== null
                           }
                           onClick={() =>
-                            void handleCreatorAction(request.id, "approve")
+                            setDecision({ kind: "creator", requestId: request.id, action: "approve", applicantLabel: request.user.name || request.user.email })
                           }
                           className="w-full justify-center rounded-full border border-edge bg-primary text-primary-foreground sm:w-36"
                         >
-                          {processingKey === `creator:${request.id}:approve`
-                            ? "Approving..."
-                            : "Approve"}
+                          Approve
                         </Button>
                         <Button
                           type="button"
@@ -268,13 +249,11 @@ export default function AdminApprovalsPage() {
                             processingKey !== null
                           }
                           onClick={() =>
-                            void handleCreatorAction(request.id, "reject")
+                            setDecision({ kind: "creator", requestId: request.id, action: "reject", applicantLabel: request.user.name || request.user.email })
                           }
                           className="w-full justify-center rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10 sm:w-36"
                         >
-                          {processingKey === `creator:${request.id}:reject`
-                            ? "Rejecting..."
-                            : "Reject"}
+                          Reject
                         </Button>
                       </div>
                     </div>
@@ -328,13 +307,11 @@ export default function AdminApprovalsPage() {
                             processingKey !== null
                           }
                           onClick={() =>
-                            void handleBrandAction(request.id, "approve")
+                            setDecision({ kind: "brand", requestId: request.id, action: "approve", applicantLabel: request.proposedBrandName || request.user.name || request.user.email })
                           }
                           className="w-full justify-center rounded-full border border-edge bg-primary text-primary-foreground sm:w-36"
                         >
-                          {processingKey === `brand:${request.id}:approve`
-                            ? "Approving..."
-                            : "Approve"}
+                          Approve
                         </Button>
                         <Button
                           type="button"
@@ -343,13 +320,11 @@ export default function AdminApprovalsPage() {
                             processingKey !== null
                           }
                           onClick={() =>
-                            void handleBrandAction(request.id, "reject")
+                            setDecision({ kind: "brand", requestId: request.id, action: "reject", applicantLabel: request.proposedBrandName || request.user.name || request.user.email })
                           }
                           className="w-full justify-center rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10 sm:w-36"
                         >
-                          {processingKey === `brand:${request.id}:reject`
-                            ? "Rejecting..."
-                            : "Reject"}
+                          Reject
                         </Button>
                       </div>
                     </div>
@@ -420,8 +395,12 @@ export default function AdminApprovalsPage() {
                             Applied {formatDateTime(item.createdAt)}
                           </span>
                           <span className="text-xs text-copy-55">
-                            Note: {item.reason?.trim() || "No admin note added."}
+                            Shown to applicant: {item.reason?.trim() || "No reason recorded."}
                           </span>
+                          <span className="text-xs text-copy-55">
+                            Internal only: {item.internalNote?.trim() || "None."}
+                          </span>
+                          <AuditHistory targetType={item.requestType === "CREATOR" ? "CREATOR_REQUEST" : "BRAND_REQUEST"} targetId={item.id} />
                         </div>
                       </TableCell>
                       <TableCell className="py-4 text-copy-72">
@@ -444,7 +423,7 @@ export default function AdminApprovalsPage() {
                       </TableCell>
                       <TableCell className="py-4 text-copy-72">
                         <div className="flex flex-col gap-1">
-                          <span>{formatDateTime(item.updatedAt)}</span>
+                          <span>{item.reviewedAt ? formatDateTime(item.reviewedAt) : "Date not recorded"}</span>
                           {item.reviewedBy && (
                             <span className="text-xs text-copy-45">
                               by{" "}
@@ -461,6 +440,12 @@ export default function AdminApprovalsPage() {
           </PageCard>
         </div>
       )}
+      <DecisionDialog
+        target={decision}
+        busy={processingKey !== null}
+        onCancel={() => setDecision(null)}
+        onSubmit={(target, text) => void handleDecision(target, text)}
+      />
     </AdminPageShell>
   );
 }

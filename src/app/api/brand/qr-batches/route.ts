@@ -5,6 +5,7 @@ import { assertExpectedBrand } from "@/lib/brand-auth";
 import { getBrandContextFailure } from "@/lib/brand-auth";
 
 import prisma from "@/lib/prisma";
+import { rateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { unusedQrWhere } from "@/lib/qr-lifecycle";
 import { inventoryBatchWhere, inventoryCodeWhere, parseInventoryQuery } from "@/lib/qr-inventory";
 import QRCode from "qrcode";
@@ -223,6 +224,9 @@ export async function POST(request: NextRequest) {
     if (mismatch) return NextResponse.json(mismatch, { status: mismatch.status });
     const brandId = brand.membership.brand.id;
     const userId = session.user.id;
+    // Each batch can write 5000 codes: bound a scripted or runaway loop.
+    const limit = rateLimit(`qr-batch-create:${userId}`, 30, 60 * 60 * 1000);
+    if (!limit.success) return rateLimitResponse(limit.resetAt);
 
     const campaign = await prisma.campaign.findFirst({
       where: {

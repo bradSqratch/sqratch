@@ -91,6 +91,10 @@ test("real Postgres: cap 25, duplicate request, point overspend, cancellation an
     const adminExports: { deleteUser?: (input: { actorId: string; targetId: string }) => Promise<unknown> } = {};
     let gated = false;
     const adminDependencies: Record<string, unknown> = {
+      "@/lib/admin-audit": await import("../src/lib/admin-audit"),
+      "@/lib/lesson-video-lifecycle": { releaseCreatorVideosForDeletion: async () => [] },
+      "@/lib/staged-assets": { settleClaimedAssets: async () => undefined },
+      "@/lib/storage-upload": { deleteFileFromStorage: async () => true },
       "@/lib/prisma": { __esModule: true, default: {
         $transaction: (work: (tx: unknown) => Promise<unknown>, options: { isolationLevel: "Serializable" }) => db.$transaction(async (tx) => {
           const wrapped = new Proxy(tx, { get(target, key) {

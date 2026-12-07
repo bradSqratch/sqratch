@@ -1,5 +1,9 @@
 import type { Prisma, Role } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import { recordAdminAudit } from "@/lib/admin-audit";
+import { releaseCreatorVideosForDeletion } from "@/lib/lesson-video-lifecycle";
+import { settleClaimedAssets } from "@/lib/staged-assets";
+import { deleteFileFromStorage } from "@/lib/storage-upload";
 
 const userSelect = {
   id: true, name: true, email: true, role: true, isEmailVerified: true,
@@ -47,12 +51,20 @@ export async function changeUserAccess(input: { actorId: string; targetId: strin
       const displayName = input.name || existing.name?.trim() || existing.email.split("@")[0];
       user.creatorProfile = await tx.creatorProfile.upsert({ where: { userId: input.targetId }, update: { displayName, isActive: true }, create: { userId: input.targetId, displayName, isActive: true }, select: { id: true } });
     }
+    // One event per access change, in the same transaction. A name-only or no-op save writes none.
+    if (input.role !== undefined && input.role !== existing.role) {
+      await recordAdminAudit(tx, { actorId: input.actorId, action: "USER_ROLE_CHANGED", targetType: "USER", targetId: input.targetId, before: { role: existing.role }, after: { role: input.role } });
+    }
+    if (input.isActive !== undefined && input.isActive !== existing.isActive) {
+      await recordAdminAudit(tx, { actorId: input.actorId, action: input.isActive ? "USER_ACTIVATED" : "USER_DEACTIVATED", targetType: "USER", targetId: input.targetId, before: { isActive: existing.isActive }, after: { isActive: input.isActive } });
+    }
     return user;
   });
 }
 
 export async function deleteUser(input: { actorId: string; targetId: string }) {
-  return serializable(async (tx) => {
+  let claimedIds: string[] = [];
+  const user = await serializable(async (tx) => {
     await assertActiveAdmin(tx, input.actorId);
     const user = await tx.user.findUnique({ where: { id: input.targetId }, select: { id: true, role: true, isActive: true, imageUrl: true } });
     if (!user) throw new Error("USER_NOT_FOUND");
@@ -64,9 +76,17 @@ export async function deleteUser(input: { actorId: string; targetId: string }) {
       tx.commerceRewardRedemption.count({ where: { userId: input.targetId } }),
     ]);
     if (campaigns || qrCodes || points || redemptions) throw new Error("USER_HAS_HISTORY");
+    // The delete cascades to this creator's lessons; release their videos in the same transaction.
+    claimedIds = await releaseCreatorVideosForDeletion(tx, { userId: input.targetId });
     await tx.user.delete({ where: { id: input.targetId } });
+    await recordAdminAudit(tx, { actorId: input.actorId, action: "USER_DELETED", targetType: "USER", targetId: input.targetId, before: { role: user.role, isActive: user.isActive }, after: null });
     return user;
   });
+  // After commit; failures are retried by the asset sweeper.
+  await settleClaimedAssets(prisma, claimedIds, deleteFileFromStorage).catch(() =>
+    console.error("[admin-user-mutations] Deferred lesson video cleanup."),
+  );
+  return user;
 }
 
 export function adminMutationError(error: unknown): { code: string; error: string } | null {

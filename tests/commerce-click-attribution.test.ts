@@ -1760,6 +1760,16 @@ describe("Phase 10 write-once durability: no code path rewrites surface or attri
           checked = checked.split(statement).join("");
         }
       }
+      if (relative === "src/lib/learning-awards.ts") {
+        // Exact row locks only: the lesson, shared by awards and exclusive for publish/switch, taken before anything else.
+        for (const statement of [
+          'tx.$queryRaw`SELECT id FROM "Lesson" WHERE id = ${input.lessonId} FOR SHARE`',
+          'tx.$queryRaw`SELECT id FROM "Lesson" WHERE id = ${input.lessonId} FOR UPDATE`',
+        ]) {
+          assert.equal(checked.split(statement).length, 2, `missing or duplicate learning-awards lock: ${statement}`);
+          checked = checked.replace(statement, "");
+        }
+      }
       assert.doesNotMatch(checked, /\$executeRaw/, `${relative} uses $executeRaw`);
       assert.doesNotMatch(checked, /\$queryRaw/, `${relative} uses $queryRaw`);
       assert.doesNotMatch(checked, /Prisma\.sql/, `${relative} builds raw SQL`);

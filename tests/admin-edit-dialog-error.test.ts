@@ -35,6 +35,7 @@ for (const message of ["You cannot remove your own administrator access.", "The 
       require(name: string) {
         if (name === "react") return react;
         if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
+        if (name === "@/components/admin/audit-history") return { AuditHistory: "AuditHistory" };
         if (name === "@/lib/email-validation") return { isValidEmail: () => false };
         if (name === "@/components/experience/client-utils") return { fetchJson: async (_url: string, init?: RequestInit) => { if (!init) return [user]; requests.push({ body: String(init.body) }); throw new Error(message); }, getErrorMessage: (error: Error) => error.message };
         if (name.startsWith("@/components/ui/")) return new Proxy({}, { get: (_target, key) => String(key) });

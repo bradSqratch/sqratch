@@ -6,6 +6,7 @@ import prisma from "@/lib/prisma";
 import { normalizeUserRole } from "@/lib/admin-auth";
 import { resolveActiveBrandContext } from "@/lib/brand-context";
 import { loadCustomerHome } from "@/lib/customer-home";
+import { getCreatorOverviewCards } from "@/lib/creator-overview";
 import { loadSyncSummaries } from "@/lib/commerce/sync-summary";
 import { getActiveCommerceConnectionAnyProvider, isConnectionUsable } from "@/lib/commerce/connection-service";
 
@@ -138,62 +139,55 @@ async function getCreatorCards(userId: string) {
     return {
       experiencesCount: 0,
       draftsCount: 0,
+      draftsWithCampaignsCount: 0,
       unansweredQACount: 0,
       views: 0,
     };
   }
 
-  const experienceIds = (
-    await prisma.experience.findMany({
-      where: {
-        creatorId: creatorProfile.id,
-      },
-      select: { id: true },
-    })
-  ).map((experience) => experience.id);
-
-  const [experiencesCount, draftsCount, unansweredQACount, views] =
-    await Promise.all([
-      prisma.experience.count({
-        where: {
-          creatorId: creatorProfile.id,
-        },
-      }),
-      prisma.experience.count({
-        where: {
-          creatorId: creatorProfile.id,
-          isActive: false,
-        },
-      }),
-      prisma.question.count({
-        where: {
-          experience: {
-            creatorId: creatorProfile.id,
-          },
-          status: "OPEN",
-        },
-      }),
-      experienceIds.length
-        ? prisma.analyticsEvent.count({
-            where: {
-              name: "experience_view",
-              experienceId: {
-                in: experienceIds,
-              },
-            },
-          })
-        : 0,
-    ]);
-
-  return {
-    experiencesCount,
-    draftsCount,
-    unansweredQACount,
-    views,
-  };
+  return getCreatorOverviewCards(prisma, creatorProfile.id);
 }
 
-export async function GET() {
+/** Upper bound for the customer "View all" list; the total is still reported separately. */
+const UNLOCKED_EXPERIENCES_ALL_LIMIT = 100;
+
+/**
+ * Every active experience behind a campaign the customer has unlocked, bounded.
+ * Same visibility rule as loadCustomerHome, just without its 12-item cap.
+ */
+async function loadAllUnlockedExperiences(userId: string) {
+  const unlocks = await prisma.campaignUnlock.findMany({
+    where: { userId },
+    select: { campaignId: true },
+  });
+  const campaignIds = [...new Set(unlocks.map((unlock) => unlock.campaignId))];
+  if (campaignIds.length === 0) return [];
+
+  const experiences = await prisma.experience.findMany({
+    where: {
+      isActive: true,
+      campaigns: { some: { campaignId: { in: campaignIds } } },
+    },
+    orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+    take: UNLOCKED_EXPERIENCES_ALL_LIMIT,
+    select: {
+      slug: true,
+      title: true,
+      coverImageUrl: true,
+      creator: { select: { displayName: true } },
+    },
+  });
+
+  return experiences.map((item) => ({
+    slug: item.slug,
+    title: item.title,
+    coverImageUrl: item.coverImageUrl,
+    creatorName: item.creator.displayName,
+    href: `/x/${encodeURIComponent(item.slug)}`,
+  }));
+}
+
+export async function GET(request: Request) {
   const session = await getServerSession(authOptions);
 
   if (!session?.user) {
@@ -257,6 +251,15 @@ export async function GET() {
         data: {
           ...base,
           cards: await getCreatorCards(userId),
+        },
+      });
+    }
+
+    if (new URL(request.url).searchParams.get("unlocked") === "all") {
+      return NextResponse.json({
+        data: {
+          ...base,
+          unlockedExperiences: await loadAllUnlockedExperiences(userId),
         },
       });
     }

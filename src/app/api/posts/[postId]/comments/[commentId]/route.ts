@@ -52,6 +52,7 @@ export async function DELETE(
       where: { id: commentId },
       select: {
         postId: true,
+        userId: true,
         post: {
           select: {
             experience: {
@@ -85,12 +86,16 @@ export async function DELETE(
         .map((item) => item.campaign.brandId)
         .filter((id): id is string => Boolean(id));
 
-    const canDelete = await canDeleteComment({
-      viewerUserId: viewer.userId,
-      viewerRole: viewer.session?.user?.role,
-      experienceCreatorUserId: comment.post.experience.creator.userId,
-      brandIds,
-    });
+    // The author may always remove their own comment (visibility was checked above).
+    // Everyone else needs moderation rights on this experience.
+    const canDelete =
+      comment.userId === viewer.userId ||
+      (await canDeleteComment({
+        viewerUserId: viewer.userId,
+        viewerRole: viewer.session?.user?.role,
+        experienceCreatorUserId: comment.post.experience.creator.userId,
+        brandIds,
+      }));
 
     if (!canDelete) {
       return NextResponse.json(

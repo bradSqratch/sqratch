@@ -394,3 +394,66 @@ test("issuing an upload stages it once and a repeat is a no-op", { skip: skipRea
     await cleanup(w);
   }
 });
+
+test("deleting a creator account releases every lesson video it owns", { skip: skipReason }, async () => {
+  const { attachLessonVideo } = await import("../src/lib/staged-assets");
+  const { deleteUser } = await import("../src/lib/admin-user-mutations");
+  const w = await world();
+  const admin = await w.prisma.user.create({ data: { email: `${w.key}-admin@example.test`, role: "ADMIN" } });
+  try {
+    await w.stage("owned");
+    const lesson = await w.lesson();
+    await w.prisma.$transaction((tx) => attachLessonVideo(tx, { object: w.ref("owned"), lessonId: lesson.id, courseId: w.course.id, ownerUserId: w.user.id }));
+    assert.equal((await w.rowOf("owned"))!.status, "ATTACHED");
+    await deleteUser({ actorId: admin.id, targetId: w.user.id });
+    // The account, its experience and its lessons are gone; the video is claimed for (or already past) cleanup.
+    assert.equal(await w.prisma.user.findUnique({ where: { id: w.user.id } }), null);
+    assert.equal(await w.prisma.lesson.findUnique({ where: { id: lesson.id } }), null);
+    const row = (await w.rowOf("owned"))!;
+    assert.ok(["CLEANUP_CLAIMED", "DELETED"].includes(row.status), `row is ${row.status}`);
+  } finally {
+    await w.prisma.stagedAsset.deleteMany({ where: { ownerUserId: w.user.id } });
+    await w.prisma.user.deleteMany({ where: { id: { in: [admin.id, w.user.id] } } });
+  }
+});
+
+test("an object two lessons share is released when the last of them is deleted, and not before", { skip: skipReason }, async () => {
+  const { deleteLessonReleasingVideo } = await import("../src/lib/lesson-video-lifecycle");
+  const w = await world();
+  try {
+    await w.stage("both");
+    const columns = { videoStorageBucket: BUCKET, videoStoragePath: w.path("both") };
+    const first = await w.lesson(columns);
+    await w.prisma.stagedAsset.update({ where: { bucket_path: w.ref("both") }, data: { status: "ATTACHED", lessonId: first.id } });
+    const second = await w.lesson(columns);
+    const remove = (lessonId: string) =>
+      deleteLessonReleasingVideo(w.prisma, { lessonId, courseId: w.course.id, experienceSlug: w.slug, ownerUserId: w.user.id });
+
+    assert.deepEqual(await remove(first.id), []);
+    assert.deepEqual([(await w.rowOf("both"))!.status, (await w.rowOf("both"))!.lessonId], ["ATTACHED", null]);
+    assert.equal((await remove(second.id)).length, 1);
+    assert.equal((await w.rowOf("both"))!.status, "CLEANUP_CLAIMED");
+  } finally {
+    await cleanup(w);
+  }
+});
+
+test("the sweeper reclaims an object left attached to no lesson, and keeps one a lesson still plays", { skip: skipReason }, async () => {
+  const { sweepStagedAssets } = await import("../src/lib/staged-assets");
+  const w = await world();
+  const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  const deleted: string[] = [];
+  try {
+    for (const name of ["unused", "played"]) {
+      await w.stage(name, old);
+      await w.prisma.stagedAsset.update({ where: { bucket_path: w.ref(name) }, data: { status: "ATTACHED", lessonId: null, attachedAt: old } });
+    }
+    await w.lesson({ videoStorageBucket: BUCKET, videoStoragePath: w.path("played") });
+    await sweepStagedAssets(w.prisma, { deleteObject: async (_bucket, path) => (deleted.push(path), true), batchSize: 200 });
+    assert.ok(deleted.includes(w.path("unused")));
+    assert.ok(!deleted.includes(w.path("played")));
+    assert.equal((await w.rowOf("played"))!.status, "ATTACHED");
+  } finally {
+    await cleanup(w);
+  }
+});

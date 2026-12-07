@@ -14,6 +14,7 @@ import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { snapshotOf, useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 
 type BrandProfile = {
   id?: string;
@@ -45,6 +46,8 @@ export default function BrandProfilePage() {
     logoUrl: "",
     coverImageUrl: "",
   });
+  // The values last loaded or saved; anything else is an unsaved edit.
+  const [baseline, setBaseline] = useState(() => snapshotOf(form));
   const [exists, setExists] = useState(false);
   const [slugTouched, setSlugTouched] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -76,7 +79,7 @@ export default function BrandProfilePage() {
         if (data) {
           setExists(true);
           setSlugTouched(true);
-          setForm({
+          const loaded: BrandProfile = {
             id: data.id,
             name: data.name,
             slug: data.slug,
@@ -84,7 +87,9 @@ export default function BrandProfilePage() {
             websiteUrl: data.websiteUrl || "",
             logoUrl: data.logoUrl || "",
             coverImageUrl: data.coverImageUrl || "",
-          });
+          };
+          setForm(loaded);
+          setBaseline(snapshotOf(loaded));
         }
       } catch (loadError) {
         setError(getErrorMessage(loadError, "Failed to load brand profile."));
@@ -106,6 +111,10 @@ export default function BrandProfilePage() {
       }
     };
   }, [coverPreview, logoPreview]);
+
+  useUnsavedChanges(
+    !loading && (snapshotOf(form) !== baseline || logoFile !== null || coverFile !== null),
+  );
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -145,6 +154,7 @@ export default function BrandProfilePage() {
         logoUrl,
         coverImageUrl,
       }));
+      setBaseline(snapshotOf({ ...form, logoUrl, coverImageUrl }));
       setLogoFile(null);
       setCoverFile(null);
       if (logoPreview) {

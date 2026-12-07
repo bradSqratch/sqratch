@@ -171,6 +171,31 @@ export async function sendPasswordResetEmail({
 }
 
 /**
+ * Tells an account holder that their address was used to sign up again. The
+ * signup response itself never says whether an account exists.
+ */
+export async function sendExistingAccountEmail(email: string) {
+  const base = getAppBaseUrl().replace(/\/+$/, "");
+  return transporter.sendMail({
+    from: process.env.ADMIN_EMAIL,
+    to: email,
+    subject: "You already have a SQRATCH account",
+    html: `
+      <div style="font-family: Arial, sans-serif; color: #111; line-height: 1.6;">
+        <h1 style="margin-bottom: 12px;">You already have an account</h1>
+        <p style="margin: 0 0 16px;">Someone, probably you, tried to sign up with this address. No new account was created and nothing changed.</p>
+        <p style="margin: 0 0 16px;"><a href="${base}/login">Sign in</a> or <a href="${base}/forgot-password">reset your password</a>.</p>
+        <p style="margin: 0; font-size: 14px; color: #555;">If your address is not verified yet, choose "resend code" on the verification page.</p>
+      </div>
+    `,
+    text:
+      "Someone, probably you, tried to sign up with this address. No new account was created and nothing changed.\n\n" +
+      `Sign in: ${base}/login\nReset your password: ${base}/forgot-password\n\n` +
+      'If your address is not verified yet, choose "resend code" on the verification page.\n',
+  });
+}
+
+/**
  * Sends a invite email that contains the campaign invite URL.
  */
 export async function sendInviteEmail(
