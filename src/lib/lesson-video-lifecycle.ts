@@ -107,3 +107,25 @@ export async function deleteCourseReleasingVideos(
     return claimedIds;
   });
 }
+
+/**
+ * A creator account delete cascades to experiences, courses and lessons. Releases every
+ * lesson video that account owns in the caller's transaction, so no storage object is
+ * orphaned. Returns the ids now claimed; the caller deletes from storage after commit.
+ */
+export async function releaseCreatorVideosForDeletion(tx: Prisma.TransactionClient, input: { userId: string }) {
+  const lessons = await tx.lesson.findMany({
+    where: { course: { experience: { creator: { userId: input.userId } } } },
+    select: { id: true, courseId: true, ...videoColumns, course: { select: { experience: { select: { slug: true } } } } },
+  });
+  const claimedIds: string[] = [];
+  for (const lesson of lessons) {
+    const legacyOld = resolveLessonVideoStorageReference({
+      lesson,
+      courseId: lesson.courseId,
+      experienceSlug: lesson.course.experience.slug,
+    });
+    claimedIds.push(...(await releaseLessonVideos(tx, { lessonId: lesson.id, ownerUserId: input.userId, legacyOld })));
+  }
+  return claimedIds;
+}
