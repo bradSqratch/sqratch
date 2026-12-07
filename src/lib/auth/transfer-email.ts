@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { normalizeEmail } from "@/lib/email-validation";
 import { isUniqueViolationOn } from "@/lib/prisma-errors";
+import { recordAdminAudit } from "@/lib/admin-audit";
 import {
   issueEmailVerificationChallenge,
   TRANSFER_VERIFICATION_TTL_MS,
@@ -90,6 +91,14 @@ export async function transferUserEmail(
         newEmail,
         { welcomeEligible: false, ttlMs: TRANSFER_VERIFICATION_TTL_MS },
       );
+
+      // No before/after: the emails themselves must never enter the audit trail.
+      await recordAdminAudit(tx, {
+        actorId: input.actingAdminId,
+        action: "USER_EMAIL_TRANSFERRED",
+        targetType: "USER",
+        targetId: user.id,
+      });
 
       return {
         userId: user.id,

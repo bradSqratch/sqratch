@@ -42,6 +42,7 @@ function makeDb(users: FakeUser[], options?: { p2002?: boolean }) {
     userUpdates: [] as Array<Record<string, unknown>>,
     tokensDeleted: [] as string[],
     resetTokensDeleted: [] as string[],
+    audit: [] as Array<{ data: Record<string, unknown> }>,
     tokens: [] as Array<{
       userId: string;
       email: string;
@@ -75,6 +76,12 @@ function makeDb(users: FakeUser[], options?: { p2002?: boolean }) {
         }
         assert.deepEqual(Object.keys(where), ["id"]);
         state.userUpdates.push({ id: where.id, ...data });
+        return {};
+      },
+    },
+    adminAuditEvent: {
+      create: async (args: { data: Record<string, unknown> }) => {
+        state.audit.push(args);
         return {};
       },
     },
@@ -142,6 +149,8 @@ describe("transferUserEmail", () => {
     });
 
     assert.equal(result.newEmail, "client@example.com");
+    assert.equal(state.audit.length, 1);
+    assert.deepEqual(state.audit[0].data, { actorId: "admin-1", action: "USER_EMAIL_TRANSFERRED", targetType: "USER", targetId: "brand-1", before: undefined, after: undefined, reason: null });
     assert.equal(result.oldEmail, "setup@temp.test");
 
     assert.deepEqual(state.userUpdates, [

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAdminContext } from "@/lib/admin-auth";
 import { sendApprovalEmail } from "@/helpers/mailer";
 import prisma from "@/lib/prisma";
+import { recordAdminAudit } from "@/lib/admin-audit";
+import { parseDecisionText } from "@/lib/approval-decision";
 
 type ApprovalAction = "approve" | "reject";
 
@@ -31,7 +33,6 @@ export async function POST(
     const { requestId } = await params;
     const body = await request.json().catch(() => null);
     const action = parseAction(body?.action);
-    const reason = String(body?.reason || "").trim() || null;
 
     if (!action) {
       return NextResponse.json(
@@ -39,6 +40,12 @@ export async function POST(
         { status: 400 },
       );
     }
+
+    const decisionText = parseDecisionText(body, action);
+    if ("error" in decisionText) {
+      return NextResponse.json({ error: decisionText.error }, { status: 400 });
+    }
+    const { reason, internalNote } = decisionText;
 
     const creatorRequest = await prisma.creatorRequest.findUnique({
       where: { id: requestId },
@@ -49,13 +56,14 @@ export async function POST(
     const result = await prisma.$transaction(async (tx) => {
       const claim = await tx.creatorRequest.updateMany({
         where: { id: requestId, status: "PENDING" },
-        data: { status: action === "approve" ? "APPROVED" : "REJECTED", reason, reviewedById: context.userId },
+        data: { status: action === "approve" ? "APPROVED" : "REJECTED", reason, internalNote, reviewedById: context.userId, reviewedAt: new Date() },
       });
       if (claim.count !== 1) throw new Error("REQUEST_ALREADY_DECIDED");
       const updatedRequest = await tx.creatorRequest.findUniqueOrThrow({
         where: { id: requestId }, select: { id: true, status: true, reason: true, updatedAt: true },
       });
 
+      const applicant = await tx.user.findUniqueOrThrow({ where: { id: creatorRequest.userId }, select: { role: true } });
       if (action === "approve") {
         const promoted = await tx.user.updateMany({
           where: { id: creatorRequest.userId, role: { not: "ADMIN" } },
@@ -80,6 +88,17 @@ export async function POST(
           },
         });
       }
+
+      // One audit event per decision, committed with it. A conflict above rolls it back.
+      await recordAdminAudit(tx, {
+        actorId: context.userId,
+        action: action === "approve" ? "APPROVAL_CREATOR_APPROVED" : "APPROVAL_CREATOR_REJECTED",
+        targetType: "CREATOR_REQUEST",
+        targetId: requestId,
+        before: { status: "PENDING", role: applicant.role, userId: creatorRequest.userId },
+        after: { status: updatedRequest.status, role: action === "approve" ? "CREATOR" : applicant.role, userId: creatorRequest.userId },
+        reason,
+      });
 
       return {
         data: updatedRequest,

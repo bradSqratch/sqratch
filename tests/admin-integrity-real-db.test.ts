@@ -5,6 +5,8 @@ import { runInNewContext } from "node:vm";
 import { NextResponse } from "next/server";
 import ts from "typescript";
 import { realDbTest } from "./helpers/real-db";
+import * as adminAudit from "../src/lib/admin-audit";
+import * as approvalDecision from "../src/lib/approval-decision";
 
 const gate = realDbTest("ADMIN_INTEGRITY_REAL_DB");
 test("Postgres serializes admin removals and approval decisions", { skip: gate.skipReason }, async () => {
@@ -48,11 +50,11 @@ test("Postgres serializes admin removals and approval decisions", { skip: gate.s
       const exports: { POST?: (request: Request, context: { params: Promise<{ requestId: string }> }) => Promise<Response> } = {};
       const deps: Record<string, unknown> = {
         "next/server": { NextResponse }, "@/lib/prisma": { __esModule: true, default: db },
-        "@/helpers/mailer": { sendApprovalEmail: async () => {} },
+        "@/helpers/mailer": { sendApprovalEmail: async () => {} }, "@/lib/admin-audit": adminAudit, "@/lib/approval-decision": approvalDecision,
         "@/lib/admin-auth": { getAdminContext: async () => ({ userId: reviewer.id, role: "ADMIN" }), createUniqueSlug: async (_name: string, exists: (x: string) => Promise<boolean>) => { const slug = `fixture-${unique}-${Math.random().toString(36).slice(2)}`; assert.equal(await exists(slug), false); return slug; } },
       };
       runInNewContext(ts.transpileModule(readFileSync(`src/app/api/admin/approvals/${kind}/[requestId]/route.ts`, "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText, { exports, require(name: string) { if (!(name in deps)) throw new Error(`Unexpected dependency ${name}`); return deps[name]; }, console });
-      const post = (action: string) => exports.POST!(new Request("https://example.test", { method: "POST", body: JSON.stringify({ action }) }), { params: Promise.resolve({ requestId: request.id }) });
+      const post = (action: string) => exports.POST!(new Request("https://example.test", { method: "POST", body: JSON.stringify({ action, ...(action === "reject" ? { reason: "Not suitable" } : {}) }) }), { params: Promise.resolve({ requestId: request.id }) });
       const results = await Promise.all([post("approve"), post("reject")]);
       assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
       assert.equal((await results.find((r) => r.status === 409)!.json()).code, "REQUEST_ALREADY_DECIDED");

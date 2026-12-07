@@ -3,6 +3,8 @@ import type { Prisma } from "@prisma/client";
 import { getAdminContext, createUniqueSlug } from "@/lib/admin-auth";
 import { sendApprovalEmail } from "@/helpers/mailer";
 import prisma from "@/lib/prisma";
+import { recordAdminAudit } from "@/lib/admin-audit";
+import { parseDecisionText } from "@/lib/approval-decision";
 
 type ApprovalAction = "approve" | "reject";
 
@@ -53,7 +55,6 @@ export async function POST(
     const { requestId } = await params;
     const body = await request.json().catch(() => null);
     const action = parseAction(body?.action);
-    const reason = String(body?.reason || "").trim() || null;
 
     if (!action) {
       return NextResponse.json(
@@ -61,6 +62,12 @@ export async function POST(
         { status: 400 },
       );
     }
+
+    const decisionText = parseDecisionText(body, action);
+    if ("error" in decisionText) {
+      return NextResponse.json({ error: decisionText.error }, { status: 400 });
+    }
+    const { reason, internalNote } = decisionText;
 
     const brandRequest = await prisma.brandRequest.findUnique({
       where: { id: requestId },
@@ -94,7 +101,9 @@ export async function POST(
           data: {
             status: action === "approve" ? "APPROVED" : "REJECTED",
             reason,
+            internalNote,
             reviewedById: context.userId,
+            reviewedAt: new Date(),
           },
         });
         if (claim.count !== 1) throw new Error("REQUEST_ALREADY_DECIDED");
@@ -102,8 +111,24 @@ export async function POST(
           where: { id: requestId },
           select: { id: true, status: true, reason: true, updatedAt: true },
         });
+        const applicant = await tx.user.findUniqueOrThrow({
+          where: { id: brandRequest.userId },
+          select: { role: true },
+        });
+        // One audit event per decision, committed with it. Conflicts above/below roll it back.
+        const audit = (role: string, brandId?: string) =>
+          recordAdminAudit(tx, {
+            actorId: context.userId,
+            action: action === "approve" ? "APPROVAL_BRAND_APPROVED" : "APPROVAL_BRAND_REJECTED",
+            targetType: "BRAND_REQUEST",
+            targetId: requestId,
+            before: { status: "PENDING", role: applicant.role, userId: brandRequest.userId },
+            after: { status: updatedRequest.status, role, userId: brandRequest.userId, ...(brandId ? { brandId } : {}) },
+            reason,
+          });
 
         if (action === "reject") {
+          await audit(applicant.role);
           return {
             request: updatedRequest,
             brand: null,
@@ -134,6 +159,7 @@ export async function POST(
         }
 
         if (existingMemberships[0]?.brand) {
+          await audit("BRAND_ADMIN", existingMemberships[0].brand.id);
           return {
             request: updatedRequest,
             brand: existingMemberships[0].brand,
@@ -180,6 +206,7 @@ export async function POST(
           },
         });
 
+        await audit("BRAND_ADMIN", brand.id);
         return {
           request: updatedRequest,
           brand,
