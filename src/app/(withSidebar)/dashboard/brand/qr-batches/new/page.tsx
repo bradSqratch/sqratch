@@ -35,8 +35,12 @@ export default function BrandNewQRBatchPage() {
       try {
         const data = await fetchJson<CampaignOption[]>("/api/brand/campaigns");
         setCampaigns(data);
-        if (data[0]) {
-          setCampaignId(data[0].id);
+        // Optional preselection (campaign workspace link); only ever picks one of
+        // the caller's own campaigns, and the server re-validates on submit.
+        const requested = new URLSearchParams(window.location.search).get("campaignId");
+        const preselected = data.find((campaign) => campaign.id === requested) ?? data[0];
+        if (preselected) {
+          setCampaignId(preselected.id);
         }
       } catch (loadError) {
         setError(getErrorMessage(loadError, "Failed to load campaigns."));

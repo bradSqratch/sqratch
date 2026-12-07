@@ -1,26 +1,6 @@
 "use client";
 
-import {
-  LogOut,
-  LayoutDashboard,
-  QrCode,
-  User,
-  Coins,
-  Sparkles,
-  BookOpen,
-  MessageSquareText,
-  HelpCircle,
-  BarChart3,
-  Store,
-  Package,
-  Gift,
-  FlagIcon,
-  Users,
-  ShieldCheck,
-  Building2,
-  Megaphone,
-  type LucideIcon,
-} from "lucide-react";
+import { LogOut } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -34,38 +14,31 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   SidebarFooter,
   SidebarHeader,
 } from "@/components/ui/sidebar";
 import { NavUser } from "@/components/nav-user";
+import { getNavSet, type NavItem, type NavRole } from "@/lib/dashboard-nav";
 import { toast } from "sonner";
 
-type Role = "ADMIN" | "BRAND_ADMIN" | "CREATOR" | "USER";
-
-type NavItem = {
-  title: string;
-  url: string;
-  icon: LucideIcon;
-  roles?: Role[]; // if omitted, visible to all authenticated roles
-};
-
-function canSee(role: Role, item: NavItem) {
-  if (!item.roles) return true;
-  return item.roles.includes(role);
+function isItemActive(pathname: string, url: string) {
+  return (
+    pathname === url || (url !== "/dashboard" && pathname.startsWith(`${url}/`))
+  );
 }
 
 function Section({
   label,
   items,
-  role,
 }: {
   label: string;
   items: NavItem[];
-  role: Role;
 }) {
   const pathname = usePathname();
-  const visible = items.filter((i) => canSee(role, i));
-  if (visible.length === 0) return null;
+  if (items.length === 0) return null;
 
   return (
     <SidebarGroup className="mt-4">
@@ -74,10 +47,8 @@ function Section({
       </SidebarGroupLabel>
       <SidebarGroupContent>
         <SidebarMenu className="space-y-1">
-          {visible.map((item) => {
-            const isActive =
-              pathname === item.url ||
-              (item.url !== "/dashboard" && pathname.startsWith(`${item.url}/`));
+          {items.map((item) => {
+            const isActive = isItemActive(pathname, item.url);
 
             return (
               <SidebarMenuItem key={item.title}>
@@ -99,6 +70,30 @@ function Section({
                     <span className="font-medium">{item.title}</span>
                   </Link>
                 </SidebarMenuButton>
+                {item.children?.length ? (
+                  <SidebarMenuSub>
+                    {item.children.map((child) => {
+                      const childActive = isItemActive(pathname, child.url);
+                      return (
+                        <SidebarMenuSubItem key={child.title}>
+                          <SidebarMenuSubButton asChild isActive={childActive}>
+                            <Link
+                              href={child.url}
+                              aria-current={
+                                childActive
+                                  ? pathname === child.url ? "page" : "location"
+                                  : undefined
+                              }
+                            >
+                              <child.icon />
+                              <span>{child.title}</span>
+                            </Link>
+                          </SidebarMenuSubButton>
+                        </SidebarMenuSubItem>
+                      );
+                    })}
+                  </SidebarMenuSub>
+                ) : null}
               </SidebarMenuItem>
             );
           })}
@@ -112,124 +107,9 @@ export function AppSidebar() {
   const router = useRouter();
   const { data: session } = useSession();
 
-  const role = (session?.user?.role ?? "USER") as Role;
+  const role = (session?.user?.role ?? "USER") as NavRole;
 
-  const common: NavItem[] = [
-    { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard },
-    { title: "Points", url: "/dashboard/points", icon: Coins },
-    { title: "Profile", url: "/profile", icon: User },
-  ];
-
-  const creator: NavItem[] = [
-    {
-      title: "Experiences",
-      url: "/dashboard/creator/experiences",
-      icon: Sparkles,
-      roles: ["CREATOR"],
-    },
-    {
-      title: "Courses",
-      url: "/dashboard/creator/courses",
-      icon: BookOpen,
-      roles: ["CREATOR"],
-    },
-    {
-      title: "Posts",
-      url: "/dashboard/creator/posts",
-      icon: MessageSquareText,
-      roles: ["CREATOR"],
-    },
-    {
-      title: "Q&A",
-      url: "/dashboard/creator/qa",
-      icon: HelpCircle,
-      roles: ["CREATOR"],
-    },
-    {
-      title: "Analytics",
-      url: "/dashboard/creator/analytics",
-      icon: BarChart3,
-      roles: ["CREATOR"],
-    },
-  ];
-
-  const brand: NavItem[] = [
-    {
-      title: "Brand Profile",
-      url: "/dashboard/brand/profile",
-      icon: Building2,
-      roles: ["BRAND_ADMIN"],
-    },
-    {
-      title: "Campaigns",
-      url: "/dashboard/brand/campaigns",
-      icon: Megaphone,
-      roles: ["BRAND_ADMIN"],
-    },
-    {
-      title: "QR Batches",
-      url: "/dashboard/brand/qr-batches",
-      icon: QrCode,
-      roles: ["BRAND_ADMIN"],
-    },
-    {
-      // PHASE 16C2: provider-neutral entry point — a Commerce7 brand should
-      // never see a "Shopify" nav item. The dedicated Shopify OAuth/install
-      // page (/dashboard/brand/shopify) is unchanged and still reachable
-      // (linked from this page for a Shopify-connected brand); this label
-      // now points at the neutral status page instead.
-      title: "Store",
-      url: "/dashboard/brand/commerce",
-      icon: Store,
-      roles: ["BRAND_ADMIN"],
-    },
-    {
-      title: "Products",
-      url: "/dashboard/brand/products",
-      icon: Package,
-      roles: ["BRAND_ADMIN"],
-    },
-    {
-      title: "Rewards",
-      url: "/dashboard/brand/rewards",
-      icon: Gift,
-      roles: ["BRAND_ADMIN"],
-    },
-    {
-      title: "Analytics",
-      url: "/dashboard/brand/analytics",
-      icon: BarChart3,
-      roles: ["BRAND_ADMIN"],
-    },
-  ];
-
-  // NEW admin routes (future)
-  const adminNew: NavItem[] = [
-    {
-      title: "Approvals",
-      url: "/dashboard/admin/approvals",
-      icon: ShieldCheck,
-      roles: ["ADMIN"],
-    },
-    {
-      title: "Users",
-      url: "/admin/user-management",
-      icon: Users,
-      roles: ["ADMIN"],
-    },
-    {
-      title: "Brands",
-      url: "/dashboard/admin/brands",
-      icon: Building2,
-      roles: ["ADMIN"],
-    },
-    {
-      title: "Campaigns",
-      url: "/dashboard/admin/campaigns",
-      icon: FlagIcon,
-      roles: ["ADMIN"],
-    },
-  ];
+  const navSet = getNavSet(role);
 
   const data = {
     user: {
@@ -261,10 +141,7 @@ export function AppSidebar() {
       </SidebarHeader>
 
       <SidebarContent className="text-ink bg-transparent px-2">
-        <Section label="Common" items={common} role={role} />
-        <Section label="Creator" items={creator} role={role} />
-        <Section label="Brand" items={brand} role={role} />
-        <Section label="Admin" items={adminNew} role={role} />
+        <Section label={navSet.label} items={navSet.items} />
       </SidebarContent>
 
       <SidebarFooter className="text-ink bg-transparent px-2 pb-4">

@@ -39,6 +39,7 @@ interface MockedPrismaClient {
   commerceConnectionSecret: Record<string, (...args: unknown[]) => unknown>;
   userPointAccount: Record<string, (...args: unknown[]) => unknown>;
   lessonProgress: Record<string, (...args: unknown[]) => unknown>;
+  lessonQualification: Record<string, (...args: unknown[]) => unknown>;
   userSession: Record<string, (...args: unknown[]) => unknown>;
   analyticsEvent: Record<string, (...args: unknown[]) => unknown>;
   $transaction: (...args: unknown[]) => unknown;
@@ -116,6 +117,7 @@ before(async () => {
     "campaignUnlock",
     "brandRewardOffer",
     "lessonProgress",
+    "lessonQualification",
     "userSession",
     "analyticsEvent",
     "commerceConnection",
@@ -3504,6 +3506,8 @@ describe("Route Scenario 5: QR Redemption and Unlock", () => {
       return [];
     });
     t.mock.method(prisma.pointTransaction, "findMany", async () => []);
+    // Checkpoint-lesson settlement also reads qualifications.
+    t.mock.method(prisma.lessonQualification, "findMany", async () => []);
     t.mock.method(prisma.userSession, "updateMany", async () => ({ count: 1 }));
 
     const req = makeJsonRequest("http://localhost/api/progress/merge", {}, "POST", { sqr_session: session });

@@ -1,38 +1,13 @@
 // src/app/contact/page.tsx
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { motion } from "framer-motion";
 import CommonNavbar from "@/components/commonNavbar";
 import SiteFooter from "@/components/home/site-footer";
-import { Copy, Check, Mail, MapPin } from "lucide-react";
-
-const COMPANY = "Sqratch Inc.";
-const ADDRESS_LINE_1 = "280 Albert Street, Suite 706";
-const ADDRESS_LINE_2 = "Ottawa ON K1P 5P3";
-const PRESS_EMAIL = "press@sqratch.com";
-const SUPPORT_EMAIL = "support@sqratch.com";
+import { ContactBlock } from "@/components/contact/contact-block";
 
 export default function ContactPage() {
-  const [copied, setCopied] = useState<null | "press" | "support" | "address">(
-    null
-  );
-
-  const copyToClipboard = async (
-    text: string,
-    which: "press" | "support" | "address"
-  ) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(which);
-      window.setTimeout(() => setCopied(null), 1200);
-    } catch {
-      // if clipboard blocked, do nothing
-    }
-  };
-
-  const fullAddress = `${COMPANY}\n${ADDRESS_LINE_1}\n${ADDRESS_LINE_2}`;
-
   return (
     <div className="relative min-h-screen bg-page text-ink overflow-hidden">
       {/* Background vibe (similar language to homepage) */}
@@ -106,180 +81,8 @@ export default function ContactPage() {
           {/* subtle inner border glow */}
           <div className="pointer-events-none absolute inset-0 rounded-[28px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]" />
 
-          <div className="grid gap-6 p-6 sm:p-10 md:grid-cols-2">
-            {/* Support */}
-            <div className="rounded-[20px] border border-edge/10 bg-inset/25 p-6">
-              <div className="flex items-center gap-3">
-                <div className="grid h-10 w-10 place-items-center rounded-xl bg-glass-5 ring-1 ring-edge/10">
-                  <Mail className="h-5 w-5 text-copy-90" />
-                </div>
-                <div>
-                  <p className="text-[14px] uppercase tracking-[0.25em] text-copy-50">
-                    Support
-                  </p>
-                  <h2 className="text-[20px] font-semibold text-ink">
-                    Product help
-                  </h2>
-                </div>
-              </div>
-
-              <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-edge/10 bg-inset/30 px-4 py-3">
-                <a
-                  href={`mailto:${SUPPORT_EMAIL}`}
-                  className="min-w-0 truncate text-[15px] text-copy-90 underline decoration-white/25 underline-offset-4 hover:decoration-white/70 sm:text-[16px]"
-                >
-                  {SUPPORT_EMAIL}
-                </a>
-
-                <button
-                  type="button"
-                  onClick={() => copyToClipboard(SUPPORT_EMAIL, "support")}
-                  className="shrink-0 inline-flex items-center gap-2 rounded-full border border-edge/15 bg-glass-5 px-3 py-1.5 text-[13px] text-copy-90 hover:bg-glass-10 transition"
-                >
-                  {copied === "support" ? (
-                    <>
-                      <Check className="h-4 w-4" /> Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-4 w-4" /> Copy
-                    </>
-                  )}
-                </button>
-              </div>
-
-              <div className="mt-5">
-                <a
-                  href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
-                    "Support inquiry — SQRATCH"
-                  )}`}
-                  className="
-                    inline-flex w-full items-center justify-center gap-2
-                    rounded-full
-                    border border-edge bg-primary text-primary-foreground
-                    px-5 py-3 text-[15px] font-medium
-                    hover:scale-[1.01] active:scale-[0.99]
-                    transition
-                  "
-                >
-                  Email Support <Mail className="h-4 w-4" />
-                </a>
-              </div>
-            </div>
-
-            {/* Press */}
-            <div className="rounded-[20px] border border-edge/10 bg-inset/25 p-6">
-              <div className="flex items-center gap-3">
-                <div className="grid h-10 w-10 place-items-center rounded-xl bg-glass-5 ring-1 ring-edge/10">
-                  <Mail className="h-5 w-5 text-copy-90" />
-                </div>
-                <div>
-                  <p className="text-[14px] uppercase tracking-[0.25em] text-copy-50">
-                    Press inquiries
-                  </p>
-                  <h2 className="text-[20px] font-semibold text-ink">
-                    Email
-                  </h2>
-                </div>
-              </div>
-
-              <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-edge/10 bg-inset/30 px-4 py-3">
-                <a
-                  href={`mailto:${PRESS_EMAIL}`}
-                  className="min-w-0 truncate text-[15px] text-copy-90 underline decoration-white/25 underline-offset-4 hover:decoration-white/70 sm:text-[16px]"
-                >
-                  {PRESS_EMAIL}
-                </a>
-
-                <button
-                  type="button"
-                  onClick={() => copyToClipboard(PRESS_EMAIL, "press")}
-                  className="shrink-0 inline-flex items-center gap-2 rounded-full border border-edge/15 bg-glass-5 px-3 py-1.5 text-[13px] text-copy-90 hover:bg-glass-10 transition"
-                >
-                  {copied === "press" ? (
-                    <>
-                      <Check className="h-4 w-4" /> Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-4 w-4" /> Copy
-                    </>
-                  )}
-                </button>
-              </div>
-
-              <div className="mt-5">
-                <a
-                  href={`mailto:${PRESS_EMAIL}?subject=${encodeURIComponent(
-                    "Press inquiry — SQRATCH"
-                  )}`}
-                  className="
-                    inline-flex w-full items-center justify-center gap-2
-                    rounded-full
-                    border border-edge bg-primary text-primary-foreground
-                    px-5 py-3 text-[15px] font-medium
-                    hover:scale-[1.01] active:scale-[0.99]
-                    transition
-                  "
-                >
-                  Email Press <Mail className="h-4 w-4" />
-                </a>
-              </div>
-            </div>
-
-            {/* Address */}
-            <div className="rounded-[24px] border border-edge/10 bg-[radial-gradient(700px_260px_at_12%_0%,rgba(168,85,247,0.16),rgba(0,0,0,0)_60%),rgba(0,0,0,0.25)] p-6 md:col-span-2">
-              <div className="grid gap-5 md:grid-cols-[1fr_auto] md:items-center">
-                <div className="flex items-start gap-4">
-                  <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-glass-5 ring-1 ring-edge/10">
-                    <MapPin className="h-5 w-5 text-purple-700 dark:text-purple-200" />
-                  </div>
-                  <div>
-                    <p className="text-[14px] uppercase tracking-[0.25em] text-copy-50">
-                      Office
-                    </p>
-                    <h2 className="mt-1 text-[24px] font-semibold tracking-[-0.02em] text-ink">
-                      Sqratch Inc.
-                    </h2>
-                    <p className="mt-2 text-[17px] leading-relaxed text-copy-78">
-                      {ADDRESS_LINE_1}
-                      <br />
-                      {ADDRESS_LINE_2}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 md:justify-end">
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(fullAddress, "address")}
-                    className="inline-flex items-center gap-2 rounded-full border border-edge/15 bg-glass-5 px-4 py-2 text-[14px] text-copy-90 hover:bg-glass-10 transition"
-                  >
-                    {copied === "address" ? (
-                      <>
-                        <Check className="h-4 w-4" /> Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-4 w-4" /> Copy address
-                      </>
-                    )}
-                  </button>
-
-                  {/* Optional: maps link. Safe + useful. */}
-                  <a
-                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                      `${ADDRESS_LINE_1}, ${ADDRESS_LINE_2}`
-                    )}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center justify-center rounded-full border border-edge/15 bg-glass-5 px-4 py-2 text-[14px] text-copy-90 hover:bg-glass-10 transition"
-                  >
-                    Open in Maps
-                  </a>
-                </div>
-              </div>
-            </div>
+          <div className="p-6 sm:p-10">
+            <ContactBlock />
           </div>
         </motion.div>
       </main>

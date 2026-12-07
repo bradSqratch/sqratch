@@ -9,6 +9,26 @@ type OptionItem = PickedOption & { detail: string | null };
 type OptionsPage = { items: OptionItem[]; nextCursor: string | null };
 
 /**
+ * Next highlighted option index for a listbox key press, or null when the key
+ * is not a navigation key. -1 means no option is highlighted yet.
+ */
+export function nextActiveOptionIndex(current: number, key: string, count: number): number | null {
+  if (count <= 0) return null;
+  switch (key) {
+    case "ArrowDown":
+      return current < 0 ? 0 : Math.min(current + 1, count - 1);
+    case "ArrowUp":
+      return current < 0 ? count - 1 : Math.max(current - 1, 0);
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
+
+/**
  * A filter choice that searches the server instead of listing everything, so
  * a brand with thousands of batches or campaigns can still find any of them.
  * Results arrive a page at a time; "Load more" follows the server cursor.
@@ -40,8 +60,16 @@ export function SearchableOptionSelect({
   const beginRequest = useLatestRequest();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const listId = useId();
   const paramsKey = JSON.stringify(params ?? {});
+  // "All" (null) is the first option when shown; the rest follow the loaded items.
+  const options: Array<PickedOption | null> = [
+    ...(includeAll ? [null] : []),
+    ...items.map((item) => ({ id: item.id, name: item.name })),
+  ];
+  const active = activeIndex < options.length ? activeIndex : -1;
+  const optionId = (index: number) => `${listId}-option-${index}`;
 
   const load = useCallback(
     async (cursor: string | null) => {
@@ -87,8 +115,14 @@ export function SearchableOptionSelect({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (active < 0) return;
+    document.getElementById(`${listId}-option-${active}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [active, listId]);
+
   function close() {
     setOpen(false);
+    setActiveIndex(-1);
     triggerRef.current?.focus();
   }
 
@@ -126,33 +160,57 @@ export function SearchableOptionSelect({
           <input
             autoFocus
             type="search"
+            role="combobox"
             aria-label={`Search ${label.toLowerCase()}`}
+            aria-expanded={open}
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={active >= 0 ? optionId(active) : undefined}
             placeholder={`Search ${label.toLowerCase()}...`}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveIndex(-1);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                if (active < 0) return;
+                event.preventDefault();
+                choose(options[active]);
+                return;
+              }
+              const next = nextActiveOptionIndex(active, event.key, options.length);
+              if (next === null) return;
+              event.preventDefault();
+              setActiveIndex(next);
+            }}
             className="mb-2 h-9 w-full rounded-lg border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
           />
-          <ul id={listId} className="max-h-60 overflow-y-auto">
-            {includeAll ? (
-              <li>
-                <button type="button" onClick={() => choose(null)} aria-current={!value ? "true" : undefined} className="w-full rounded-md px-2 py-1.5 text-left text-sm text-ink hover:bg-glass-10">
-                  {allLabel}
-                </button>
-              </li>
-            ) : null}
-            {items.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  onClick={() => choose({ id: item.id, name: item.name })}
-                  aria-current={value?.id === item.id ? "true" : undefined}
-                  className="w-full rounded-md px-2 py-1.5 text-left text-sm text-ink hover:bg-glass-10"
+          <ul id={listId} role="listbox" aria-label={`${label} options`} className="max-h-60 overflow-y-auto">
+            {options.map((option, index) => {
+              const selected = option ? value?.id === option.id : !value;
+              const item = option ? items[index - (includeAll ? 1 : 0)] : null;
+              return (
+                <li
+                  key={option ? option.id : "__all"}
+                  id={optionId(index)}
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => choose(option)}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  className={`cursor-pointer rounded-md px-2 py-1.5 text-left text-sm text-ink ${active === index ? "bg-glass-10" : "hover:bg-glass-10"}`}
                 >
-                  <span className="block truncate">{item.name}</span>
-                  {item.detail ? <span className="block truncate text-xs text-copy-55">{item.detail}</span> : null}
-                </button>
-              </li>
-            ))}
+                  {item ? (
+                    <>
+                      <span className="block truncate">{item.name}</span>
+                      {item.detail ? <span className="block truncate text-xs text-copy-55">{item.detail}</span> : null}
+                    </>
+                  ) : (
+                    allLabel
+                  )}
+                </li>
+              );
+            })}
           </ul>
           {loading ? <p className="px-2 py-1 text-xs text-copy-60">Loading...</p> : null}
           {!loading && !error && items.length === 0 ? <p className="px-2 py-1 text-xs text-copy-60">No matches.</p> : null}

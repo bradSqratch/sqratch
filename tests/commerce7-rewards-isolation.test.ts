@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { NextRequest, NextResponse } from "next/server";
+import * as adminAudit from "../src/lib/admin-audit";
 import { object } from "../src/lib/commerce/providers/commerce7-rewards-client";
 import { requireValue, RewardClaimError } from "../src/lib/commerce7-reward-domain";
 
@@ -72,10 +73,10 @@ test("account deletion retains reward history in a serializable transaction", as
     let deleted = 0; const counts: unknown[] = []; let transactionOptions: unknown;
     const tx = {
       user: { findUnique: async ({ where }: { where: { id: string } }) => where.id === "admin" ? { role: "ADMIN", isActive: true } : { id: "alice", role: "USER", isActive: true, imageUrl: null }, delete: async () => { deleted++; } },
-      campaign: { count: async () => 0 }, qRCode: { count: async () => 0 }, pointTransaction: { count: async () => 0 },
+      adminAuditEvent: { create: async () => ({}) }, campaign: { count: async () => 0 }, qRCode: { count: async () => 0 }, pointTransaction: { count: async () => 0 },
       commerceRewardRedemption: { count: async (query: unknown) => { counts.push(query); return rewardCount; } },
     };
-    const service = route("src/lib/admin-user-mutations.ts", { "@/lib/prisma": { __esModule: true, default: { $transaction: async (work: (tx: unknown) => Promise<unknown>, options: unknown) => { transactionOptions = options; return work(tx); } } } });
+    const service = route("src/lib/admin-user-mutations.ts", { "@/lib/admin-audit": adminAudit, "@/lib/lesson-video-lifecycle": { releaseCreatorVideosForDeletion: async () => [] }, "@/lib/staged-assets": { settleClaimedAssets: async () => undefined }, "@/lib/storage-upload": { deleteFileFromStorage: async () => true }, "@/lib/prisma": { __esModule: true, default: { $transaction: async (work: (tx: unknown) => Promise<unknown>, options: unknown) => { transactionOptions = options; return work(tx); } } } });
     const result = service.deleteUser({ actorId: "admin", targetId: "alice" });
     if (rewardCount) await assert.rejects(result, (error: unknown) => (error as Error).message === "USER_HAS_HISTORY");
     else await result;

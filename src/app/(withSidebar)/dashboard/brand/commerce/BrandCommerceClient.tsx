@@ -2,7 +2,7 @@
 
 import { useBrandFetch, useBrandRawFetch } from "@/components/brand/brand-fetch";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { BrandPageShell } from "@/components/brand/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
@@ -68,7 +68,15 @@ const STATE_STYLES: Record<string, { label: string; className: string; hint: str
   PENDING: { label: "Pending", className: "border-edge/20 bg-glass-10 text-copy-70", hint: "Setup has not finished." },
 };
 
-function ConnectionsOverview() {
+function ConnectionsOverview({
+  reloadKey,
+  renderCommerce7Controls,
+}: {
+  /** Bumped by the parent after a change that alters a listed connection's fields. */
+  reloadKey: number;
+  /** Management controls rendered under each Commerce7 connection (each one is scoped by its own connectionId). */
+  renderCommerce7Controls(connection: NonNullable<CommerceConnectionSummary>): ReactNode;
+}) {
   const [data, setData] = useState<ConnectionsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -87,7 +95,7 @@ function ConnectionsOverview() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, reloadKey]);
 
   if (loading && !data) return <p className="text-sm text-copy-65">Loading connections...</p>;
   if (error) {
@@ -148,6 +156,9 @@ function ConnectionsOverview() {
                     "Open the SQRATCH app in your Commerce7 admin to reconnect this store."
                   )}
                 </p>
+              ) : null}
+              {item.provider === "COMMERCE7" ? (
+                <div className="mt-4 space-y-4 border-t border-edge/10 pt-4">{renderCommerce7Controls(item)}</div>
               ) : null}
             </li>
           );
@@ -431,6 +442,85 @@ function Commerce7ReadinessChecklist({
   );
 }
 
+type IngestionHealth = {
+  sampleSize: number;
+  lagSampleSize: number;
+  medianLagMs: number | null;
+  maxLagMs: number | null;
+  attributedOrders: number;
+};
+
+function formatLag(ms: number | null): string {
+  if (ms === null) return "Not available";
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`;
+}
+
+/**
+ * P40: how quickly recent orders reached SQRATCH, and how many carry attribution
+ * evidence. Read-only and fail soft: a failed load shows a short note and never
+ * blocks the rest of the Store page.
+ */
+// Remount per connection (the parent passes `key`) so a different connection reloads the figures.
+function OrderIngestionHealthCard() {
+  const [health, setHealth] = useState<IngestionHealth | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const loadHealth = useCallback(async (isCancelled: () => boolean) => {
+    setHealth(null);
+    setFailed(false);
+    try {
+      const data = await fetchJson<{ health: IngestionHealth | null }>("/api/brand/commerce/ingestion-health");
+      if (!isCancelled()) setHealth(data?.health ?? null);
+    } catch {
+      if (!isCancelled()) setFailed(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadHealth(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [loadHealth]);
+
+  return (
+    <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4 space-y-3">
+      <p className="text-sm font-semibold text-copy-85">Recent orders</p>
+      {failed ? (
+        <p className="text-sm text-copy-55">Order health is unavailable right now.</p>
+      ) : !health ? (
+        <p className="text-sm text-copy-65">Loading...</p>
+      ) : health.sampleSize === 0 ? (
+        <p className="text-sm text-copy-55">No orders have been received yet.</p>
+      ) : (
+        <dl className="space-y-1 text-sm">
+          <div className="flex justify-between gap-3">
+            <dt className="text-copy-55">Time to reach SQRATCH (median)</dt>
+            <dd className="text-copy-80">{formatLag(health.medianLagMs)}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-copy-55">Time to reach SQRATCH (longest)</dt>
+            <dd className="text-copy-80">{formatLag(health.maxLagMs)}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-copy-55">With attribution evidence</dt>
+            <dd className="text-copy-80">
+              {health.attributedOrders} of {health.sampleSize} recent orders
+            </dd>
+          </div>
+        </dl>
+      )}
+      <p className="text-[11px] leading-4 text-copy-40">Based on up to the 200 most recent orders.</p>
+    </div>
+  );
+}
+
 type Commerce7DisconnectResponse = { status: "DISCONNECTED" | "ALREADY_DISCONNECTED"; connectionId: string };
 
 /**
@@ -570,6 +660,8 @@ export function BrandCommerceClient() {
   // `Commerce7ReadinessChecklist`'s own doc comment for why `connectionId`
   // alone was never enough to trigger a diagnostics re-fetch.
   const [diagnosticsRefreshKey, setDiagnosticsRefreshKey] = useState(0);
+  // Bumped after a settings sync so the connection list re-reads the synced store settings.
+  const [connectionsReloadKey, setConnectionsReloadKey] = useState(0);
 
   const bumpDiagnosticsRefresh = useCallback((event: DiagnosticsRefreshEvent) => {
     setDiagnosticsRefreshKey((key) => nextDiagnosticsRefreshKey(key, event));
@@ -610,6 +702,23 @@ export function BrandCommerceClient() {
 
   const connection = status?.connection ?? null;
 
+  // Each authorized Commerce7 connection gets its own settings, readiness and
+  // reconnect/disconnect controls, keyed by its own connectionId. Every route
+  // behind these controls scopes by the caller's brand plus that connectionId.
+  const renderCommerce7Controls = (item: NonNullable<CommerceConnectionSummary>) => (
+    <>
+      <Commerce7StoreSettingsCard
+        connection={item}
+        onSynced={() => {
+          setConnectionsReloadKey((key) => key + 1);
+          bumpDiagnosticsRefresh({ type: "SETTINGS_SYNC_SUCCEEDED" });
+        }}
+      />
+      <Commerce7ReadinessChecklist connectionId={item.connectionId} refreshKey={diagnosticsRefreshKey} />
+      <Commerce7ConnectionLifecycleControl connection={item} onChanged={handleConnectionChanged} />
+    </>
+  );
+
   return (
     <BrandPageShell
       title="Store"
@@ -622,7 +731,7 @@ export function BrandCommerceClient() {
           <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
         ) : (
           <div className="space-y-5">
-            <ConnectionsOverview />
+            <ConnectionsOverview reloadKey={connectionsReloadKey} renderCommerce7Controls={renderCommerce7Controls} />
             <div className="grid gap-4 lg:grid-cols-3">
               <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
                 <p className="text-sm text-copy-55">Provider</p>
@@ -656,34 +765,7 @@ export function BrandCommerceClient() {
               </p>
             </div>
 
-            {connection?.provider === "COMMERCE7" ? (
-              <>
-                <Commerce7StoreSettingsCard
-                  connection={connection}
-                  onSynced={(next) => {
-                    setStatus((prev) =>
-                      prev?.connection
-                        ? {
-                            ...prev,
-                            connection: {
-                              ...prev.connection,
-                              storefrontUrl: next.storefrontUrl,
-                              productRoute: next.productRoute,
-                              currencyCode: next.currencyCode,
-                            },
-                          }
-                        : prev,
-                    );
-                    bumpDiagnosticsRefresh({ type: "SETTINGS_SYNC_SUCCEEDED" });
-                  }}
-                />
-                <Commerce7ReadinessChecklist
-                  connectionId={connection.connectionId}
-                  refreshKey={diagnosticsRefreshKey}
-                />
-                <Commerce7ConnectionLifecycleControl connection={connection} onChanged={handleConnectionChanged} />
-              </>
-            ) : null}
+            {connection ? <OrderIngestionHealthCard key={connection.connectionId} /> : null}
 
             {!connection ? (
               <p className="text-xs leading-5 text-copy-50">

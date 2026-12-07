@@ -40,10 +40,30 @@ test("campaign, lesson, post and reward forms register their unsaved state", () 
     "src/app/(withSidebar)/dashboard/creator/courses/[id]/lessons/page.tsx",
     "src/components/rewards/commerce7-brand-rewards.tsx",
     "src/app/(withSidebar)/dashboard/brand/rewards/page.tsx",
+    "src/app/(withSidebar)/dashboard/brand/profile/page.tsx",
   ]) {
     let source = "";
     try { source = readFileSync(file, "utf8"); } catch { /* path checked below */ }
     assert.ok(source, `${file} exists`);
     assert.match(source, /useUnsavedChanges\(/, file);
   }
+});
+
+test("the guard also covers the browser Back button through one marked history entry", () => {
+  const source = readFileSync("src/components/unsaved-navigation-guard.tsx", "utf8");
+  assert.match(source, /addEventListener\("popstate"/);
+  assert.match(source, /pushState\(/);
+  assert.match(source, /history\.go\(-2\)/, "confirming steps past the page entry and the sentinel");
+  assert.match(source, /history\.back\(\)/, "a dead sentinel is skipped when nothing is dirty");
+});
+
+test("the Back guard tells Forward from Back onto a leftover sentinel and handles a missing earlier entry", () => {
+  const source = readFileSync("src/components/unsaved-navigation-guard.tsx", "utf8");
+  assert.match(source, /history\.forward\(\)/, "arriving from the page's own entry continues Forward");
+  assert.match(source, /history\.length > 2/, "a deep link has nowhere to step back to");
+});
+
+test("a sentinel left current by a reload is adopted, so Back does not need pressing twice", () => {
+  const source = readFileSync("src/components/unsaved-navigation-guard.tsx", "utf8");
+  assert.match(source, /sentinelActive\.current = isSentinel\(window\.history\.state\);/);
 });

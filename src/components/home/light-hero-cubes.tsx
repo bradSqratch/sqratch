@@ -1,5 +1,6 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import { useTheme } from "next-themes";
 import { useReducedMotion } from "framer-motion";
 
@@ -13,10 +14,14 @@ const cubes = [
   { asset: "opal", position: "left-mid", transform: "scale(.22) rotate(-12deg)" },
 ];
 
+const subscribe = () => () => {};
+
 export function LightHeroCubes() {
   const { resolvedTheme } = useTheme();
   const reducedMotion = useReducedMotion();
-  if (resolvedTheme !== "light") return null;
+  // The server cannot know the theme, so the first client render must match it (nothing).
+  const mounted = useSyncExternalStore(subscribe, () => true, () => false);
+  if (!mounted || resolvedTheme !== "light") return null;
 
   return (
     <div className="light-hero-cubes" aria-hidden="true">

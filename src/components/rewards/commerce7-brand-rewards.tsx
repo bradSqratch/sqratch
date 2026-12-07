@@ -90,6 +90,21 @@ const MEMBERSHIP_GUIDANCE_TEXT = {
 const TAG_REASON_TEXT = { NOT_FOUND: "no longer exists in Commerce7", NOT_MANUAL: "not a Manual tag", NOT_CUSTOMER: "not a Customer tag" } as const;
 function cents(value: string) { return /^\d+(\.\d{1,2})?$/.test(value) ? Number(value.split(".")[0]) * 100 + Number((value.split(".")[1] ?? "").padEnd(2, "0")) : NaN; }
 function localDate(value: string | null) { return value ? toLocalDateTimeInput(new Date(value)) : ""; }
+/** Mirrors the server's default offers page size and maximum `offersLimit` (see `parseCommerce7OfferQuery`). */
+export const COMMERCE7_OFFERS_DEFAULT_PAGE = 50;
+export const COMMERCE7_OFFERS_MAX_LIMIT = 100;
+/**
+ * Path for the workspace reload. Offers already on screen beyond the first page ("Load more") are re-read in one request,
+ * so a refresh keeps the position instead of collapsing back to page one. The window is capped at the server maximum; with
+ * nothing beyond the first page loaded, the default first page is requested. Offers are newest first, so a deleted offer
+ * simply drops out of the window and no cursor can go stale.
+ */
+export function offersRefreshPath(loadedOfferCount: number): string {
+  const count = Math.min(loadedOfferCount, COMMERCE7_OFFERS_MAX_LIMIT);
+  return count > COMMERCE7_OFFERS_DEFAULT_PAGE
+    ? `/api/brand/rewards/commerce7?offersLimit=${count}`
+    : "/api/brand/rewards/commerce7";
+}
 export function Commerce7BrandRewardsPanel() {
   const brandFetch = useBrandFetch();
   const running = useRef(false);
@@ -134,7 +149,7 @@ export function Commerce7BrandRewardsPanel() {
     } catch (e) { setError(getErrorMessage(e, "Could not load more offers.")); }
     finally { setOffersBusy(false); }
   }
-  async function load() { const sequence = ++loadSequence.current; try { const value = await fetchJson<Commerce7BrandRewardData>("/api/brand/rewards/commerce7"); if (sequence === loadSequence.current) { setData(value); setClaimView(null); if (claimFilter !== "ALL") void fetchClaims(claimFilter, null, false); } } catch (e) { if (sequence === loadSequence.current) setError(getErrorMessage(e, "Could not load Commerce7 rewards.")); } }
+  async function load() { const sequence = ++loadSequence.current; try { const value = await fetchJson<Commerce7BrandRewardData>(offersRefreshPath(data?.offers.length ?? 0)); if (sequence === loadSequence.current) { setData(value); setClaimView(null); if (claimFilter !== "ALL") void fetchClaims(claimFilter, null, false); } } catch (e) { if (sequence === loadSequence.current) setError(getErrorMessage(e, "Could not load Commerce7 rewards.")); } }
   // Product picker: the first page arrives with the workspace; searching and "Load more" read the catalog endpoint.
   type PickerProduct = { externalId: string; title: string; tagCount?: number };
   const [pickerPage, setPickerPage] = useState<{ mode: string; q: string; items: PickerProduct[]; nextCursor: string | null } | null>(null);
