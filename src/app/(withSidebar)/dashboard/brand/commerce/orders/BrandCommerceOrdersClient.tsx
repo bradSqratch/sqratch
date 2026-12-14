@@ -1,6 +1,12 @@
 "use client";
 
 import { buildUrlFilterQuery } from "@/hooks/use-url-filters";
+import { describeOrderRowDates, sanitizeOrderListReturnQuery } from "@/lib/commerce/order-list-view";
+import {
+  ORDER_ATTRIBUTION_LABELS,
+  classifyOrderAttribution,
+  providerSupportsOrderAttribution,
+} from "@/lib/commerce/order-attribution";
 import { useBrandFetch } from "@/components/brand/brand-fetch";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -571,14 +577,26 @@ function ConnectionOrderOperationsCard({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-xl border border-edge/10 bg-inset/20 p-3">
-          <p className="text-xs text-copy-50">Attributed to a SQRATCH click</p>
-          <p className="mt-1 text-lg font-semibold text-copy-85">{summary.attributedOrderCount}</p>
-        </div>
-        <div className="rounded-xl border border-edge/10 bg-inset/20 p-3">
-          <p className="text-xs text-copy-50">Unattributed</p>
-          <p className="mt-1 text-lg font-semibold text-copy-85">{summary.unattributedOrderCount}</p>
-        </div>
+        {providerSupportsOrderAttribution(summary.provider) ? (
+          <>
+            <div className="rounded-xl border border-edge/10 bg-inset/20 p-3">
+              <p className="text-xs text-copy-50">Attributed to a SQRATCH click</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums text-copy-85">{summary.attributedOrderCount}</p>
+            </div>
+            <div className="rounded-xl border border-edge/10 bg-inset/20 p-3">
+              <p className="text-xs text-copy-50">Unattributed</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums text-copy-85">{summary.unattributedOrderCount}</p>
+            </div>
+          </>
+        ) : (
+          // This provider cannot attribute orders yet: a count here would read as missed sales.
+          <div className="rounded-xl border border-edge/10 bg-inset/20 p-3 sm:col-span-2">
+            <p className="text-xs text-copy-50">Attribution to a SQRATCH click</p>
+            <p className="mt-1 text-sm font-medium text-amber-700 dark:text-amber-300">
+              Not available for this store yet
+            </p>
+          </div>
+        )}
       </div>
 
       {summary.provider === "COMMERCE7" ? (
@@ -907,7 +925,7 @@ function buildOrderQuery(filters: OrderExplorerFilters, cursor: string | null, l
 const ORDER_EXPLORER_PAGE_SIZE = 20;
 
 /** Only these filters may be seeded from the URL, and only with values the server accepts. */
-const URL_SEEDABLE_ATTRIBUTION = new Set(["attributed", "unattributed"]);
+const URL_SEEDABLE_ATTRIBUTION = new Set(["attributed", "unattributed", "unavailable"]);
 
 /**
  * Reads the filters another page deep-linked with (e.g. Brand Analytics'
@@ -926,6 +944,13 @@ const URL_SEEDABLE_ATTRIBUTION = new Set(["attributed", "unattributed"]);
 function readFiltersFromUrl(search: string): Partial<OrderExplorerFilters> {
   const params = new URLSearchParams(search);
   const seeded: Partial<OrderExplorerFilters> = {};
+
+  // The store, so Back/refresh/shared links keep the same scope. The server re-validates that it
+  // belongs to this brand (a foreign id answers STORE_NOT_FOUND, never a widened list).
+  const connectionId = params.get("connectionId");
+  if (connectionId && /^[A-Za-z0-9_-]{1,64}$/.test(connectionId)) {
+    seeded.connectionId = connectionId;
+  }
 
   const attributed = params.get("attributed");
   if (attributed && URL_SEEDABLE_ATTRIBUTION.has(attributed)) {
@@ -1011,6 +1036,8 @@ function OrderExplorer({
   const [cursorStack, setCursorStack] = useState<Array<string | null>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The requested store is not this brand's (or is gone): ask for a new choice, show no orders.
+  const [storeUnavailable, setStoreUnavailable] = useState(false);
   // Guards against a slow, superseded request landing after a newer one.
   const requestSeq = useRef(0);
 
@@ -1019,6 +1046,7 @@ function OrderExplorer({
       const seq = ++requestSeq.current;
       setLoading(true);
       setError(null);
+      setStoreUnavailable(false);
       try {
         // This endpoint genuinely needs BOTH `data` and `meta`, so it
         // deliberately does not use the unwrapping `fetchJson` helper (which
@@ -1029,6 +1057,12 @@ function OrderExplorer({
         );
         const json = await response.json().catch(() => null);
         if (seq !== requestSeq.current) return; // superseded
+        if (response.status === 404 && json?.code === "STORE_NOT_FOUND") {
+          setRows([]);
+          setHasNextPage(false);
+          setStoreUnavailable(true);
+          return;
+        }
         if (!response.ok) {
           // The server's own message is surfaced for the validated 400s
           // (bad date, inverted range, over-long search) so the operator
@@ -1088,9 +1122,10 @@ function OrderExplorer({
       return date && !Number.isNaN(date.getTime()) ? date.toISOString() : "";
     };
     const query = buildUrlFilterQuery(
-      { attributed: "", financialStatus: "", fulfillmentStatus: "", dateFrom: "", dateTo: "", dateBasis: "", sort: "" },
+      { connectionId: "", attributed: "", financialStatus: "", fulfillmentStatus: "", dateFrom: "", dateTo: "", dateBasis: "", sort: "" },
       new URLSearchParams(window.location.search),
       {
+        connectionId: applied.connectionId,
         attributed: applied.attributed,
         financialStatus: applied.financialStatus,
         fulfillmentStatus: applied.fulfillmentStatus,
@@ -1149,6 +1184,23 @@ function OrderExplorer({
   // The sort is a view choice, not a filter, so it never turns "Reset" on by itself.
   const { sort: appliedSort, ...appliedFilters } = applied;
   const filtersAreActive = Object.values(appliedFilters).some((value) => value !== "");
+  // The view a row's detail page returns to. Order numbers never travel; see the sanitizer.
+  const returnQuery = sanitizeOrderListReturnQuery(
+    buildUrlFilterQuery(
+      { connectionId: "", attributed: "", financialStatus: "", fulfillmentStatus: "", dateFrom: "", dateTo: "", dateBasis: "", sort: "" },
+      new URLSearchParams(),
+      {
+        connectionId: applied.connectionId,
+        attributed: applied.attributed,
+        financialStatus: applied.financialStatus,
+        fulfillmentStatus: applied.fulfillmentStatus,
+        dateFrom: applied.dateFrom ? new Date(applied.dateFrom).toISOString() : "",
+        dateTo: applied.dateTo ? new Date(applied.dateTo).toISOString() : "",
+        dateBasis: applied.dateBasis,
+        sort: applied.sort,
+      },
+    ),
+  );
 
   return (
     <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
@@ -1245,6 +1297,7 @@ function OrderExplorer({
               <option value="">All orders</option>
               <option value="attributed">Attributed</option>
               <option value="unattributed">Unattributed</option>
+              <option value="unavailable">Attribution unavailable</option>
             </select>
             <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
           </div>
@@ -1330,6 +1383,21 @@ function OrderExplorer({
       <div className="mt-4 border-t border-edge/10 pt-4">
         {loading ? (
           <p className="text-sm text-copy-65">Loading orders...</p>
+        ) : storeUnavailable ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-amber-700 dark:text-amber-300">
+            <span>That store isn&apos;t available. Choose a store to see its orders.</span>
+            <button
+              type="button"
+              className="rounded-full border border-amber-500/40 px-3 py-1 text-xs hover:bg-amber-500/10"
+              onClick={() => {
+                const cleared = { ...applied, connectionId: "" };
+                setDraft((d) => ({ ...d, connectionId: "" }));
+                setApplied(cleared);
+              }}
+            >
+              Show all stores
+            </button>
+          </div>
         ) : error ? (
           <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
         ) : rows.length === 0 ? (
@@ -1341,7 +1409,7 @@ function OrderExplorer({
         ) : (
           <div className="space-y-2">
             {rows.map((row) => (
-              <OrderExplorerRow key={row.id} row={row} />
+              <OrderExplorerRow key={row.id} row={row} sort={applied.sort} listQuery={returnQuery} />
             ))}
           </div>
         )}
@@ -1388,13 +1456,23 @@ function OrderExplorer({
  * unknown amount/currency/exponent renders as an em dash rather than a
  * fabricated "$0.00".
  */
-function OrderExplorerRow({ row }: { row: OrderListRow }) {
+function OrderExplorerRow({
+  row,
+  sort,
+  listQuery,
+}: {
+  row: OrderListRow;
+  sort: string;
+  /** Sanitized list filters, carried to the detail page so Back returns to the same view. */
+  listQuery: string;
+}) {
+  const dates = describeOrderRowDates(row, sort);
   const refunded = row.totalRefundedMinor;
   const hasRefund = refunded !== null && refunded !== "0" && !refunded.startsWith("-");
 
   return (
     <a
-      href={`/dashboard/brand/commerce/orders/${row.id}`}
+      href={`/dashboard/brand/commerce/orders/${row.id}${listQuery ? `?list=${encodeURIComponent(listQuery)}` : ""}`}
       className="grid items-center gap-x-4 gap-y-2 rounded-xl border border-edge/10 bg-inset/20 p-3 hover:bg-glass-5 focus:outline-none focus-visible:ring-2 focus-visible:ring-edge/40 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.9fr)]"
     >
       <div className="min-w-0">
@@ -1402,7 +1480,12 @@ function OrderExplorerRow({ row }: { row: OrderListRow }) {
           {row.orderNumber ?? `#${row.id.slice(0, 8)}`}
           <span className="text-copy-45"> &middot; {PROVIDER_LABELS[row.provider] ?? row.provider}</span>
         </p>
-        <p className="mt-1 text-xs text-copy-45">{formatDateTime(row.orderDate)}</p>
+        <p className="mt-1 text-xs text-copy-45">
+          {dates.primary.label} {formatDateTime(dates.primary.value)}
+          {dates.secondary ? (
+            <span> &middot; {dates.secondary.label} {formatDateTime(dates.secondary.value)}</span>
+          ) : null}
+        </p>
       </div>
       <p className="text-sm text-copy-75">
         <span className="text-[11px] text-copy-45 md:hidden">Payment: </span>
@@ -1416,7 +1499,9 @@ function OrderExplorerRow({ row }: { row: OrderListRow }) {
           {row.fulfillmentStatus ? FULFILLMENT_STATUS_LABELS[row.fulfillmentStatus] : "Unknown"}
         </span>
       </div>
-      <p className="text-xs text-copy-55">{row.attributed ? "Attributed" : "Unattributed"}</p>
+      <p className={`text-xs ${classifyOrderAttribution(row) === "unavailable" ? "text-amber-700 dark:text-amber-300" : "text-copy-55"}`}>
+        {ORDER_ATTRIBUTION_LABELS[classifyOrderAttribution(row)]}
+      </p>
       <div className="md:text-right">
         <p className="text-sm text-copy-80 tabular-nums">
           {formatMoneyDisplay(row.totalMinor, row.currencyCode, row.minorUnitExponent)}

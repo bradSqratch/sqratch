@@ -75,25 +75,20 @@ describe("progress route: persistence, credit and events stay separate", () => {
   });
 });
 
-describe("player: completion is requested once and confirmed before it counts as sent", () => {
+describe("player wiring: completion is requested once and confirmed before it counts as sent", () => {
   const player = readFileSync("src/components/experience/lesson-client.tsx", "utf8");
 
-  test("every completion site goes through requestCompletion", () => {
-    assert.equal((player.match(/requestCompletion\(/g) ?? []).length, 3, "tick, YouTube end, uploaded-video end");
-    assert.equal(
-      (player.match(/sendProgress\([^)]*"lesson_completed"/g) ?? []).length,
-      1,
-      "only requestCompletion enqueues a completion",
-    );
+  test("both players report through the shared tracker, never straight to the queue", () => {
+    assert.equal((player.match(/tracker\.ended\(/g) ?? []).length, 2, "YouTube end and uploaded-video end");
+    assert.ok((player.match(/tracker\.tick\(/g) ?? []).length >= 4);
+    assert.equal((player.match(/"lesson_completed"/g) ?? []).length, 0, "only the tracker names a completion");
   });
-  test("completedSentRef is set only when the save succeeds, never at enqueue time", () => {
-    const sets = player.match(/completedSentRef\.current = true/g) ?? [];
-    assert.equal(sets.length, 2, "on server-confirmed save, and when progress already says completed");
-    const requested = player.slice(player.indexOf("const requestCompletion"), player.indexOf("const maybeSendProgress"));
-    assert.doesNotMatch(requested, /completedSentRef\.current = true/);
+  test("a completion counts as sent only from the server-confirmed save event", () => {
+    const confirmations = player.match(/tracker\.confirmed\(\)/g) ?? [];
+    assert.equal(confirmations.length, 2, "on a confirmed save, and when progress already says completed");
   });
-  test("a give-up lets the completion be asked for again", () => {
-    assert.match(player, /event\.type === "gave-up"[\s\S]{0,200}completionRequestedRef\.current = false/);
+  test("a give-up lets the completion be asked for again and tells the viewer", () => {
+    assert.match(player, /event\.type === "gave-up"[\s\S]{0,260}tracker\.completionFailed\(\)[\s\S]{0,120}setSaveFailure/);
   });
   test("results for another lesson never touch this lesson's state", () => {
     assert.match(player, /event\.item\.lessonId !== lessonIdRef\.current/);
@@ -102,7 +97,33 @@ describe("player: completion is requested once and confirmed before it counts as
     assert.doesNotMatch(player, /submittingRef/);
     assert.match(player, /keepalive: item\.kind === "completed"/);
   });
-  test("the 95% policy is unchanged", () => {
-    assert.match(player, /percent >= 0\.95/);
+  test("the page asks the queue to resume when it becomes visible again", () => {
+    assert.match(player, /lessonSaver\.resume\(\)/);
+  });
+});
+
+describe("positions saved after the lesson was credited (10c)", () => {
+  test("a later progress save on a credited lesson records progress, never a second completion", () => {
+    for (const credited of [true, false]) {
+      assert.equal(
+        resolveLessonEventName({
+          requested: "lesson_progress",
+          credited,
+          completedNow: false,
+          alreadyRecorded: true,
+        }),
+        "lesson_progress",
+      );
+    }
+  });
+  test("progress saves send isCompleted false, so they cannot change credit", async () => {
+    // raiseLessonProgress is raise-only: a lower or equal position with isCompleted false is a no-op.
+    const { createPlaybackTracker } = await import("@/lib/lesson-playback-tracker");
+    const sent: Array<{ isCompleted: boolean; kind: string }> = [];
+    const tracker = createPlaybackTracker({ enqueue: (s) => sent.push(s), now: () => 0 });
+    tracker.confirmed();
+    tracker.tick(1785, 1800, true);
+    tracker.ended(1800);
+    assert.ok(sent.every((s) => s.kind === "progress" && s.isCompleted === false));
   });
 });

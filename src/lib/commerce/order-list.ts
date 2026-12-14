@@ -30,6 +30,7 @@ import type {
   Prisma,
 } from "@prisma/client";
 import type { OrderDateBasis } from "./order-date-basis";
+import { attributionProviderIds } from "./order-attribution";
 
 export type CommerceOrderListCursor = { createdAt: string; id: string };
 
@@ -228,10 +229,10 @@ export function normalizeOrderFinancialStatusFilter(
   return null;
 }
 
-export type AttributionFilter = "attributed" | "unattributed" | null;
+export type AttributionFilter = "attributed" | "unattributed" | "unavailable" | null;
 
 export function normalizeAttributionFilter(raw: string | null): AttributionFilter {
-  if (raw === "attributed" || raw === "unattributed") {
+  if (raw === "attributed" || raw === "unattributed" || raw === "unavailable") {
     return raw;
   }
   return null;
@@ -243,8 +244,19 @@ export function buildAttributionWhere(
   if (filter === "attributed") {
     return { attributionId: { not: null } };
   }
+  // "Unattributed" means a SUPPORTED provider's order that matched no click. Orders from a provider
+  // that cannot attribute yet are "unavailable", never a missed sale (see order-attribution.ts).
   if (filter === "unattributed") {
-    return { attributionId: null };
+    return {
+      attributionId: null,
+      provider: { in: attributionProviderIds().supported as CommerceProvider[] },
+    };
+  }
+  if (filter === "unavailable") {
+    return {
+      attributionId: null,
+      provider: { in: attributionProviderIds().unsupported as CommerceProvider[] },
+    };
   }
   return {};
 }

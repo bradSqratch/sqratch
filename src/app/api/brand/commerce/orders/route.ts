@@ -51,7 +51,12 @@ export type BrandCommerceOrderListRow = {
   connectionId: string;
   provider: CommerceProvider;
   orderNumber: string | null;
+  /** The date to show by default: the store's own order date, else when SQRATCH received it. */
   orderDate: string;
+  /** The store's own order date; `null` when the provider reported none. */
+  storeOrderDate: string | null;
+  /** When SQRATCH received (ingested) the order. */
+  receivedAt: string;
   financialStatus: CommerceOrderFinancialStatus | null;
   fulfillmentStatus: CommerceOrderFulfillmentStatus | null;
   currencyCode: string | null;
@@ -70,6 +75,11 @@ export type BrandCommerceOrderListRow = {
 
 export type BrandCommerceOrderListDeps = {
   getContext(): Promise<BrandAdminContext | null>;
+  /**
+   * Whether the connection belongs to this brand. Optional so list-only callers and tests need no
+   * connection lookup; the GET handler always supplies it.
+   */
+  connectionBelongsToBrand?(input: { brandId: string; connectionId: string }): Promise<boolean>;
   findOrders(input: {
     brandId: string;
     provider: CommerceProvider | null;
@@ -141,6 +151,15 @@ async function defaultFindOrders(
   });
 }
 
+async function defaultConnectionBelongsToBrand(input: { brandId: string; connectionId: string }) {
+  const { default: prisma } = await import("@/lib/prisma");
+  const connection = await prisma.commerceConnection.findFirst({
+    where: { id: input.connectionId, brandId: input.brandId },
+    select: { id: true },
+  });
+  return connection !== null;
+}
+
 const DEFAULT_DEPS: BrandCommerceOrderListDeps = {
   getContext: getBrandManagementContext,
   findOrders: defaultFindOrders,
@@ -181,7 +200,7 @@ const EMPTY_QUERY: BrandCommerceOrderListQuery = {
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   return brandCommerceOrdersGetImpl(
-    {},
+    { connectionBelongsToBrand: defaultConnectionBelongsToBrand },
     {
       provider: params.get("provider"),
       financialStatus: params.get("financialStatus"),
@@ -273,6 +292,18 @@ export async function brandCommerceOrdersGetImpl(
       );
     }
 
+    // A store id that is not this brand's must never read as "no orders": say so, so the page can
+    // ask for a new choice instead of showing an empty (or widened) list.
+    if (connectionId && deps.connectionBelongsToBrand) {
+      const owned = await deps.connectionBelongsToBrand({ brandId, connectionId });
+      if (!owned) {
+        return NextResponse.json(
+          { error: "That store is not available.", code: "STORE_NOT_FOUND" },
+          { status: 404 },
+        );
+      }
+    }
+
     const rows = await deps.findOrders({
       brandId,
       provider,
@@ -297,6 +328,8 @@ export async function brandCommerceOrdersGetImpl(
       provider: row.provider,
       orderNumber: row.orderNumber,
       orderDate: resolveDisplayOrderDate(row.providerCreatedAt, row.createdAt).toISOString(),
+      storeOrderDate: row.providerCreatedAt ? row.providerCreatedAt.toISOString() : null,
+      receivedAt: row.createdAt.toISOString(),
       financialStatus: row.financialStatus,
       fulfillmentStatus: row.fulfillmentStatus,
       currencyCode: row.currencyCode,

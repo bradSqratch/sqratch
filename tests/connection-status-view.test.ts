@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
   describeConnectionStatus,
+  describeProviderFailureAfterRefresh,
   describeProviderOperationFailure,
   formatShortDate,
   type StatusConnectionState,
@@ -114,5 +115,56 @@ describe("formatShortDate", () => {
     assert.equal(formatShortDate("2026-10-08T23:59:00Z", now), "Oct 8");
     assert.equal(formatShortDate("2025-10-08T00:00:00Z", now), "Oct 8, 2025");
     assert.equal(formatShortDate("nope", now), null);
+  });
+});
+
+describe("describeProviderFailureAfterRefresh (05b)", () => {
+  const base = { provider: "SHOPIFY" as const, httpStatus: 401, code: null };
+
+  test("the page loaded CONNECTED, the product request is rejected, and the refreshed status needs a reconnect: Reconnect, no Retry", async () => {
+    let refreshed = 0;
+    const view = await describeProviderFailureAfterRefresh({
+      ...base,
+      refresh: async () => {
+        refreshed += 1;
+        return "REQUIRES_RECONNECT";
+      },
+    });
+    assert.equal(refreshed, 1, "the shared status is re-read");
+    assert.equal(view.retry, false);
+    assert.equal(view.reconnect?.label, "Reconnect Shopify");
+  });
+
+  test("a temporary 503 with a still-connected refresh offers Retry and no Reconnect", async () => {
+    const view = await describeProviderFailureAfterRefresh({
+      ...base,
+      httpStatus: 503,
+      refresh: async () => "CONNECTED",
+    });
+    assert.equal(view.retry, true);
+    assert.equal(view.reconnect, null);
+    assert.match(view.message, /temporarily unavailable/);
+  });
+
+  test("if the refresh itself fails the status is unknown: Retry, never Reconnect", async () => {
+    const view = await describeProviderFailureAfterRefresh({
+      ...base,
+      refresh: async () => {
+        throw new Error("network");
+      },
+    });
+    assert.equal(view.retry, true);
+    assert.equal(view.reconnect, null);
+  });
+
+  test("a refresh that returns nothing is treated the same as unknown", async () => {
+    const view = await describeProviderFailureAfterRefresh({ ...base, refresh: async () => null });
+    assert.equal(view.retry, true);
+    assert.equal(view.reconnect, null);
+  });
+
+  test("an ERROR connection after the failure also asks to reconnect", async () => {
+    const view = await describeProviderFailureAfterRefresh({ ...base, refresh: async () => "ERROR" });
+    assert.ok(view.reconnect);
   });
 });

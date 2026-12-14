@@ -332,21 +332,44 @@ export function LoadingView({ label }: { label: string }) {
 export function ErrorView({
   message,
   href = "/",
+  backLabel = "Go Back",
+  onRetry,
 }: {
   message: string;
   href?: string;
+  backLabel?: string;
+  /** Re-run the failed request. A load failure is recoverable, so offer it. */
+  onRetry?: () => void;
 }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-page px-6 text-ink">
       <Card className="w-full max-w-lg rounded-[28px] border border-edge/15 bg-glass-6 text-ink backdrop-blur-xl">
         <CardContent className="space-y-5 p-8 text-center">
-          <p className="text-red-700 dark:text-red-300">{message}</p>
-          <Button
-            asChild
-            className="rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
-          >
-            <Link href={href}>Go Back</Link>
-          </Button>
+          <p role="alert" className="text-amber-700 dark:text-amber-300">
+            {message}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {onRetry ? (
+              <Button
+                type="button"
+                onClick={onRetry}
+                className="rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
+              >
+                Retry
+              </Button>
+            ) : null}
+            <Button
+              asChild
+              variant={onRetry ? "outline" : "default"}
+              className={
+                onRetry
+                  ? "rounded-full"
+                  : "rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
+              }
+            >
+              <Link href={href}>{backLabel}</Link>
+            </Button>
+          </div>
         </CardContent>
       </Card>
     </div>

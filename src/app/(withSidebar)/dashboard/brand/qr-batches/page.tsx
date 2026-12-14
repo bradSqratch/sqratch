@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useBrandFetch } from "@/components/brand/brand-fetch";
 import { BrandPageShell } from "@/components/brand/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { SearchableOptionSelect, type PickedOption } from "@/components/brand/searchable-option-select";
 import { useLatestRequest } from "@/hooks/use-latest-request";
 import { useUrlFilters } from "@/hooks/use-url-filters";
+import { pickFocusAfterRemoval, shouldShowCreatedBanner } from "@/lib/qr-batch-view";
 import {
   Dialog,
   DialogContent,
@@ -155,6 +156,22 @@ export default function BrandQRBatchesPage() {
     status: "all", archived: "exclude", batchQ: "", page: "1", batchPage: "1", created: "",
   });
   const [rowConfirm, setRowConfirm] = useState<{ id: string; kind: "stop" | "delete" } | null>(null);
+  // Keyboard focus: each row's More button, the batch whose delete was confirmed, and where focus
+  // goes once that row is gone.
+  const moreButtons = useRef(new Map<string, HTMLButtonElement | null>());
+  const confirmedRowAction = useRef<string | null>(null);
+  const pendingFocus = useRef<{ removedId: string; nextId: string | null } | null>(null);
+  const batchesHeading = useRef<HTMLParagraphElement | null>(null);
+  // After a confirmed delete the row is gone once the list reloads: move focus to a surviving row
+  // (or the list heading) instead of letting it fall to the page body.
+  useEffect(() => {
+    const pending = pendingFocus.current;
+    if (!pending || !data) return;
+    if (data.batches.some((row) => row.id === pending.removedId)) return;
+    pendingFocus.current = null;
+    const target = pending.nextId ? moreButtons.current.get(pending.nextId) : null;
+    (target ?? batchesHeading.current)?.focus();
+  }, [data]);
   const campaignFilter: PickedOption | null = urlFilters.campaignId ? { id: urlFilters.campaignId, name: urlFilters.campaignName || "Campaign" } : null;
   const batchFilter: PickedOption | null = urlFilters.batchId ? { id: urlFilters.batchId, name: urlFilters.batchName || "Batch" } : null;
   const statusFilter: StatusFilter = urlFilters.status === "NEW" || urlFilters.status === "REDEEMED" ? urlFilters.status : "all";
@@ -299,6 +316,8 @@ export default function BrandQRBatchesPage() {
     setActionError(null);
     try {
       await brandFetch(url, { method: "POST" });
+      // Stopping (or later resuming) must not bring back "Ready to print" for this batch.
+      if (urlFilters.created && batchFilter?.id === id) setUrlFilters({ created: "" });
       await reloadData();
     } catch (stopError) {
       await reloadData();
@@ -322,7 +341,11 @@ export default function BrandQRBatchesPage() {
       }
       await reloadData();
     } catch (deleteError) {
+      // The row survives a failed delete: focus goes back to its own menu button.
+      const failedFocus = pendingFocus.current;
+      pendingFocus.current = null;
       await reloadData();
+      if (failedFocus) window.setTimeout(() => moreButtons.current.get(failedFocus.removedId)?.focus(), 0);
       setActionError(getErrorMessage(deleteError, "Failed to delete batch."));
     } finally {
       setDeletingBatchId(null);
@@ -369,7 +392,8 @@ export default function BrandQRBatchesPage() {
         </PageCard>
       ) : (
         <div className="space-y-6">
-          {urlFilters.created === "1" && batchFilter ? (
+          {batchFilter &&
+          shouldShowCreatedBanner({ created: urlFilters.created, batchId: batchFilter.id, batches: data.batches }) ? (
             <PageCard>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -393,7 +417,7 @@ export default function BrandQRBatchesPage() {
           {actionError && !editForm && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{actionError}</p>}
           <PageCard>
             <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-copy-60">
+              <p ref={batchesHeading} tabIndex={-1} className="text-sm text-copy-60 outline-none">
                 Archiving only hides a batch from this list. Its printed QR links, scans, rewards and exports keep working.
               </p>
               <label className="flex items-center gap-3 text-sm text-copy-70">
@@ -481,6 +505,9 @@ export default function BrandQRBatchesPage() {
                               <Button
                                 type="button"
                                 variant="outline"
+                                ref={(element) => {
+                                  moreButtons.current.set(batch.id, element);
+                                }}
                                 aria-label={`More actions for ${batch.name}`}
                                 className="h-8 rounded-xl border-edge/20 bg-glass-10 px-4 text-ink hover:bg-glass-20"
                                 onClick={(event) => event.stopPropagation()}
@@ -547,6 +574,7 @@ export default function BrandQRBatchesPage() {
                             title={`Stop new redemptions for “${batch.name}”?`}
                             description="Unused codes in this batch will stop unlocking campaigns and awarding points. People who already unlocked keep their access and points, and printed links keep working. You can resume at any time."
                             confirmLabel="Stop redemptions"
+                            returnFocus={() => moreButtons.current.get(batch.id)?.focus()}
                             onConfirm={() => handleSetRedemptionStopped(`/api/brand/qr-batches/${batch.id}/stop-redemptions`, true, batch.id)}
                           />
                           <ConfirmDestructive
@@ -555,7 +583,26 @@ export default function BrandQRBatchesPage() {
                             title={`Delete batch “${batch.name}”?`}
                             description="This permanently deletes the batch and every QR code in it. It is only possible because none of the codes were used or distributed; this cannot be undone."
                             confirmLabel="Delete batch"
-                            onConfirm={() => handleDeleteBatch(batch.id)}
+                            returnFocus={() => {
+                              // Cancel returns to this row's More button. A confirmed delete removes the
+                              // row, so focus moves to a surviving neighbour once the list reloads.
+                              if (confirmedRowAction.current === batch.id) {
+                                confirmedRowAction.current = null;
+                                return;
+                              }
+                              moreButtons.current.get(batch.id)?.focus();
+                            }}
+                            onConfirm={() => {
+                              confirmedRowAction.current = batch.id;
+                              pendingFocus.current = {
+                                removedId: batch.id,
+                                nextId: pickFocusAfterRemoval(
+                                  data.batches.map((row) => row.id),
+                                  batch.id,
+                                ),
+                              };
+                              return handleDeleteBatch(batch.id);
+                            }}
                           />
                           </span>
                         </div>

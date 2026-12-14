@@ -29,6 +29,7 @@ export function ConfirmDestructive({
   destructive = true,
   open,
   onOpenChange,
+  returnFocus,
 }: {
   /** Omit when the dialog is opened programmatically through `open`. */
   trigger?: ReactNode;
@@ -39,12 +40,27 @@ export function ConfirmDestructive({
   destructive?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /**
+   * Where focus goes when the dialog closes. Needed when the dialog is opened programmatically
+   * from a menu item (which unmounts), so there is no trigger for Radix to return focus to.
+   */
+  returnFocus?: () => void;
 }) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       {trigger ? <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger> : null}
       {/* The dialog lives inside table rows and cards that have click handlers. */}
-      <AlertDialogContent onClick={(event) => event.stopPropagation()}>
+      <AlertDialogContent
+        onClick={(event) => event.stopPropagation()}
+        onCloseAutoFocus={
+          returnFocus
+            ? (event) => {
+                event.preventDefault();
+                returnFocus();
+              }
+            : undefined
+        }
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>

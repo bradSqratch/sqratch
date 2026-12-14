@@ -37,6 +37,12 @@ export function lessonRewardLine(input: {
     : `Finish this lesson to earn ${formatPoints(input.points)}`;
 }
 
+/** The course-level reward, shown before the learner starts. Null when the course pays nothing. */
+export function courseRewardLine(input: { points: number; isOwner: boolean }): string | null {
+  if (input.isOwner || !Number.isFinite(input.points) || input.points <= 0) return null;
+  return `Finish this course to earn ${formatPoints(input.points)}`;
+}
+
 /** Status text for an existing legacy-reward claim; null when nothing needs saying. */
 export function claimStatusMessage(status: ClaimStatus | null | undefined, points: number): string | null {
   // A claim on a lesson that pays nothing right now has no reward to promise.

@@ -209,7 +209,12 @@ export function ExperienceQAClient({
   }
 
   if (error || !data) {
-    return <ErrorView message={error || "Experience not found."} />;
+    return <ErrorView
+        message={error || "Experience not found."}
+        onRetry={reload}
+        href={`/x/${experienceSlug}`}
+        backLabel="Back to experience"
+      />;
   }
 
   return (

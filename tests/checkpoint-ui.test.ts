@@ -106,7 +106,7 @@ test("learner flow uses the contract and leaves playback logic alone", () => {
   assert.match(checkpoint, /checkpointId: checkpoint\.id, selectedIndex: selected/);
   assert.match(checkpoint, /requiresSignIn/);
   const client = read("src/components/experience/lesson-client.tsx");
-  assert.match(client, /percent >= 0\.95/);
+  assert.match(read("src/lib/lesson-playback-tracker.ts"), /COMPLETION_THRESHOLD = 0\.95/);
   assert.match(client, /policy === "CHECKPOINT"/);
   assert.match(client, /lessonRewardLine\(/);
 });

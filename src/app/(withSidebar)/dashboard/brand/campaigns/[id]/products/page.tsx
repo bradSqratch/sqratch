@@ -10,6 +10,10 @@ import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  campaignAssignmentAction,
+  explainCampaignProductVisibility,
+} from "@/lib/commerce/campaign-product-visibility";
+import {
   parseCampaignProductEnvelope,
   type CampaignProductEnvelope,
   type CampaignProductRow,
@@ -29,29 +33,6 @@ type PageMeta = CampaignProductEnvelope["meta"];
  * normal search term costs ONE catalog query instead of one per character.
  */
 const SEARCH_DEBOUNCE_MS = 300;
-
-function getVisibilityExplanation(product: ProductRow): string {
-  if (!product.hasPublicStorefrontUrl) {
-    return "Not currently public on the merchant storefront; it will not render publicly until provider publication is confirmed.";
-  }
-  if (!product.isAvailable) {
-    return "Product is unavailable in the catalog and will not render publicly.";
-  }
-  const assignmentActive = product.assignment?.isActive;
-  if (assignmentActive && !product.isVisibleInShop) {
-    return "Visible through this campaign assignment only.";
-  }
-  if (product.assignment && !assignmentActive && product.isVisibleInShop) {
-    return "Campaign assignment inactive. This product can still appear through the Brand storefront.";
-  }
-  if (assignmentActive && product.isVisibleInShop) {
-    return "Active in this campaign and visible in the Brand storefront.";
-  }
-  if (!product.assignment && product.isVisibleInShop) {
-    return "Not assigned to this campaign. Visible through the Brand storefront.";
-  }
-  return "Not assigned to this campaign and hidden from Brand storefront.";
-}
 
 export default function BrandCampaignProductsPage({ params }: { params: { id: string } }) {
   const brandFetch = useBrandFetch();
@@ -188,9 +169,10 @@ export default function BrandCampaignProductsPage({ params }: { params: { id: st
     {error && <PageCard><p className="text-sm text-red-700 dark:text-red-300">{error}</p></PageCard>}
     {!data ? <PageCard><p className="text-sm text-copy-65">Loading catalog...</p></PageCard> : <div className="space-y-4">
       {data.products.map((product) => {
-        const canAssign = product.isCampaignEligible && product.isAvailable;
+        const action = campaignAssignmentAction(product);
         const active = product.assignment?.isActive;
-        const explanation = getVisibilityExplanation(product);
+        const explanation = explainCampaignProductVisibility(product);
+        const reasonId = `campaign-product-reason-${product.brandCommerceProductId}`;
         return <PageCard key={product.brandCommerceProductId}>
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex gap-4">
@@ -208,7 +190,7 @@ export default function BrandCampaignProductsPage({ params }: { params: { id: st
                   <span className={`rounded-full px-2.5 py-0.5 border ${product.isVisibleInShop ? "border-sky-400/30 bg-sky-500/10 text-sky-700 dark:text-sky-300" : "border-edge/10 bg-glass-5 text-copy-45"}`}>
                     {product.isVisibleInShop ? "Storefront visible" : "Storefront hidden"}
                   </span>
-                  <span className={`rounded-full px-2.5 py-0.5 border ${product.isCampaignEligible ? "border-edge/20 bg-glass-5 text-copy-70" : "border-red-400/20 bg-red-500/10 text-red-700 dark:text-red-300"}`}>
+                  <span className={`rounded-full px-2.5 py-0.5 border ${product.isCampaignEligible ? "border-edge/20 bg-glass-5 text-copy-70" : "border-amber-400/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"}`}>
                     {product.isCampaignEligible ? "Campaign eligible" : "Not eligible"}
                   </span>
                   <span className={`rounded-full px-2.5 py-0.5 border ${product.isAvailable ? "border-edge/20 bg-glass-5 text-copy-70" : "border-red-400/20 bg-red-500/10 text-red-700 dark:text-red-300"}`}>
@@ -225,9 +207,12 @@ export default function BrandCampaignProductsPage({ params }: { params: { id: st
             </div>
             <div className="flex flex-wrap items-center gap-3">
               {product.assignment && <label className="text-xs text-copy-55">Order <Input aria-label={`Display order for ${product.title}`} type="number" min={0} max={1000000} defaultValue={product.assignment.displayOrder} onBlur={(event) => void saveOrder(product, event.target.value)} disabled={saving === product.brandCommerceProductId} className="ml-2 inline-flex h-8 w-24 border-edge/10 bg-inset/20 text-ink" /></label>}
-              <Button type="button" disabled={saving === product.brandCommerceProductId || (!product.assignment && !canAssign)} onClick={() => void assign(product)} className="rounded-full border border-edge bg-primary text-primary-foreground">
-                {saving === product.brandCommerceProductId ? "Saving..." : product.assignment ? (active ? "Deactivate campaign assignment" : "Reactivate campaign assignment") : "Assign to campaign"}
-              </Button>
+              <div className="flex flex-col items-end gap-1">
+                <Button type="button" disabled={saving === product.brandCommerceProductId || action.disabled} aria-describedby={action.reason ? reasonId : undefined} onClick={() => void assign(product)} className="rounded-full border border-edge bg-primary text-primary-foreground">
+                  {saving === product.brandCommerceProductId ? "Saving..." : action.label === "Deactivate" ? "Deactivate campaign assignment" : action.label === "Reactivate" ? "Reactivate campaign assignment" : "Assign to campaign"}
+                </Button>
+                {action.reason && <p id={reasonId} className="max-w-xs text-right text-xs text-copy-50">{action.reason}</p>}
+              </div>
             </div>
           </div>
         </PageCard>;

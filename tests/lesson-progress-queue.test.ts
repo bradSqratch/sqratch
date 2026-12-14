@@ -222,3 +222,279 @@ describe("leaving the page", () => {
     assert.equal(h.sent.length, 1);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Hide / return, timeouts and manual retry
+// ---------------------------------------------------------------------------------------------
+
+type Timer = { run: () => void; delay: number; kind: "retry" | "timeout" };
+
+function harness2(
+  opts: { timeoutMs?: number; viewer?: { key: string | undefined }; backoffMs?: number[] } = {},
+) {
+  const sent: LessonSaveItem[] = [];
+  const signals: Array<AbortSignal | undefined> = [];
+  const settlers: Array<{ ok: (value?: unknown) => void; fail: (error: unknown) => void }> = [];
+  const timers: Timer[] = [];
+  const saved: LessonSaveItem[] = [];
+  const gaveUp: Array<{ item: LessonSaveItem; error: unknown }> = [];
+  const saver = createLessonProgressSaver<unknown>({
+    send: (next, signal) =>
+      new Promise((resolve, reject) => {
+        sent.push(next);
+        signals.push(signal);
+        settlers.push({ ok: resolve, fail: reject });
+      }),
+    isRetryable: isRetryableSaveError,
+    schedule: (run, delay) => timers.push({ run, delay, kind: "retry" }),
+    setTimer: (run, delay) => timers.push({ run, delay, kind: "timeout" }),
+    timeoutMs: opts.timeoutMs,
+    getViewerKey: opts.viewer ? () => opts.viewer!.key : undefined,
+    onSaved: (done) => saved.push(done),
+    onGiveUp: (item, error) => gaveUp.push({ item, error }),
+    backoffMs: opts.backoffMs,
+  });
+  const settle = async (index: number, how: "ok" | Error | { status: number | null }) => {
+    if (how === "ok") settlers[index].ok({});
+    else settlers[index].fail(how);
+    await tick();
+  };
+  const fireTimer = async (index: number) => {
+    timers[index].run();
+    await tick();
+  };
+  return { saver, sent, signals, saved, gaveUp, timers, settle, fireTimer };
+}
+const http = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status });
+
+describe("completion survives a hide, a timeout and a lost response", () => {
+  test("hide while a completion is queued behind a save: a 503 defers it instead of giving up, and return re-sends it", async () => {
+    const h = harness2();
+    h.saver.enqueue(item()); // ordinary save in flight
+    h.saver.enqueue(completed()); // queued behind it
+    h.saver.flush(); // page hidden
+    assert.deepEqual(h.sent.map((s) => s.kind), ["progress", "completed"], "the completion is sent right away");
+    await h.settle(1, http(503));
+    assert.equal(h.gaveUp.length, 0, "a temporary hide is not a give-up");
+    assert.equal(h.saver.snapshot().deferred, 1);
+    assert.equal(h.saver.snapshot().reserved, 1, "still owed, still reserved");
+
+    await h.settle(0, "ok"); // the ordinary save finishes
+    h.saver.resume(); // page visible again
+    await tick();
+    assert.equal(h.sent.at(-1)?.kind, "completed");
+    await h.settle(2, "ok");
+    assert.deepEqual(h.saved.filter((s) => s.kind === "completed").length, 1);
+    assert.equal(h.gaveUp.length, 0);
+  });
+
+  test("flush is idempotent: hide followed by pagehide does not send the completion twice", async () => {
+    const h = harness2();
+    h.saver.enqueue(item());
+    h.saver.enqueue(completed());
+    h.saver.flush();
+    h.saver.flush();
+    assert.equal(h.sent.filter((s) => s.kind === "completed").length, 1);
+  });
+
+  test("a retry waiting out its delay is sent at once on return (background timers are throttled), and the stale timer does nothing", async () => {
+    const h = harness2();
+    h.saver.enqueue(completed());
+    await h.settle(0, http(503));
+    assert.equal(h.saver.snapshot().waiting, 1);
+    h.saver.resume();
+    await tick();
+    assert.equal(h.sent.length, 2, "re-sent immediately");
+    await h.fireTimer(h.timers.findIndex((t) => t.kind === "retry"));
+    assert.equal(h.sent.length, 2, "the old timer must not send a third copy");
+    await h.settle(1, "ok");
+    assert.equal(h.saved.length, 1);
+  });
+
+  test("a request that never settles times out, is aborted, and does not block later saves", async () => {
+    const h = harness2({ timeoutMs: 15000 });
+    h.saver.enqueue(item({ seconds: 1 }));
+    h.saver.enqueue(completed());
+    assert.equal(h.sent.length, 1);
+    const timeoutIndex = h.timers.findIndex((t) => t.kind === "timeout");
+    assert.equal(h.timers[timeoutIndex].delay, 15000);
+    await h.fireTimer(timeoutIndex);
+    assert.equal(h.signals[0]?.aborted, true, "the hung request is aborted");
+    assert.equal(h.sent.length, 2, "the next save proceeds");
+    assert.equal(h.sent[1].kind, "completed");
+    await h.settle(1, "ok");
+    assert.equal(h.saved.filter((s) => s.kind === "completed").length, 1);
+  });
+
+  test("a timed-out completion is retried", async () => {
+    const h = harness2({ timeoutMs: 15000 });
+    h.saver.enqueue(completed());
+    await h.fireTimer(h.timers.findIndex((t) => t.kind === "timeout"));
+    assert.equal(h.saver.snapshot().waiting, 1, "timeout is a transient failure");
+    await h.fireTimer(h.timers.findIndex((t) => t.kind === "retry"));
+    assert.equal(h.sent.length, 2);
+    await h.settle(1, "ok");
+    assert.equal(h.saved.length, 1);
+    assert.equal(h.gaveUp.length, 0);
+  });
+
+  test("a delayed reply that arrives after the timeout is honoured once, and the retry that overtook it adds nothing", async () => {
+    const h = harness2({ timeoutMs: 15000 });
+    h.saver.enqueue(completed());
+    await h.fireTimer(h.timers.findIndex((t) => t.kind === "timeout"));
+    await h.fireTimer(h.timers.findIndex((t) => t.kind === "retry")); // retry now in flight
+    await h.settle(0, "ok"); // the first request finally answers
+    assert.equal(h.saved.length, 1, "saved reported once");
+    await h.settle(1, "ok"); // and so does the retry
+    assert.equal(h.saved.length, 1, "never reported twice");
+    assert.equal(h.saver.snapshot().reserved, 0);
+  });
+
+  test("a lost response (server applied the write, network dropped the reply) yields exactly one credit", async () => {
+    // A fake server that is idempotent the way the real route is: only the first write is "new".
+    let credits = 0;
+    let applied = false;
+    const sent: LessonSaveItem[] = [];
+    const saved: LessonSaveItem[] = [];
+    const timers: Array<() => void> = [];
+    let dropNextReply = true;
+    const saver = createLessonProgressSaver<{ completedNow: boolean }>({
+      send: async (next) => {
+        sent.push(next);
+        const completedNow = !applied;
+        applied = true;
+        if (completedNow) credits += 1;
+        if (dropNextReply) {
+          dropNextReply = false;
+          throw Object.assign(new Error("network"), { status: null });
+        }
+        return { completedNow };
+      },
+      isRetryable: isRetryableSaveError,
+      schedule: (run) => void timers.push(run),
+      onSaved: (done) => saved.push(done),
+    });
+    saver.enqueue(completed());
+    await tick();
+    assert.equal(saved.length, 0, "a lost reply is never reported as saved");
+    timers.shift()?.();
+    await tick();
+    assert.equal(sent.length, 2);
+    assert.equal(saved.length, 1);
+    assert.equal(credits, 1, "one credit, even though the completion was delivered twice");
+  });
+
+  test("a definite rejection (403) gives up, saves nothing and offers no retry", async () => {
+    const h = harness2();
+    h.saver.enqueue(completed());
+    await h.settle(0, http(403));
+    assert.equal(h.saved.length, 0);
+    assert.equal(h.gaveUp.length, 1);
+    assert.equal(h.saver.failures().length, 0);
+    assert.equal(h.saver.retry("L1"), false);
+  });
+
+  test("a rejection during a hide is not deferred", async () => {
+    const h = harness2();
+    h.saver.enqueue(item());
+    h.saver.enqueue(completed());
+    h.saver.flush();
+    await h.settle(1, http(401));
+    assert.equal(h.gaveUp.length, 1);
+    assert.equal(h.saver.snapshot().deferred, 0);
+  });
+
+  test("after the retries are used up the completion can be retried by hand", async () => {
+    const h = harness2({ backoffMs: [1] });
+    h.saver.enqueue(completed());
+    await h.settle(0, http(503));
+    await h.fireTimer(h.timers.findIndex((t) => t.kind === "retry"));
+    await h.settle(1, http(503));
+    assert.equal(h.gaveUp.length, 1, "bounded retries");
+    assert.equal(h.saved.length, 0, "never reported as saved");
+    assert.deepEqual(h.saver.failures().map((f) => f.lessonId), ["L1"]);
+
+    assert.equal(h.saver.retry("L1"), true);
+    assert.equal(h.saver.retry("L1"), false, "no double retry while one is outstanding");
+    await tick();
+    await h.settle(2, "ok");
+    assert.equal(h.saved.length, 1);
+    assert.equal(h.saver.failures().length, 0);
+  });
+
+  test("repeated hide/return cycles cannot retry forever", async () => {
+    const h = harness2({ backoffMs: [1] });
+    h.saver.enqueue(item());
+    h.saver.enqueue(completed());
+    h.saver.flush();
+    await h.settle(1, http(503)); // deferred (attempts 1)
+    h.saver.resume();
+    await tick();
+    h.saver.flush();
+    await h.settle(2, http(503)); // budget used up
+    assert.equal(h.gaveUp.length, 1);
+    assert.equal(h.saver.failures().length, 1);
+  });
+
+  test("a save is never delivered under a different viewer", async () => {
+    const viewer: { key: string | undefined } = { key: "guest" };
+    const h = harness2({ viewer });
+    h.saver.enqueue(item({ viewerKey: "guest" }));
+    h.saver.enqueue(completed()); // viewerKey set below via a second enqueue
+    h.saver.enqueue({ ...completed("L2"), viewerKey: "guest" });
+    viewer.key = "member"; // account changed while the saves were queued
+    await h.settle(0, "ok");
+    await h.settle(1, "ok"); // L1's completion (sent without a viewer tag) goes through
+    const delivered = h.sent.filter((s) => s.lessonId === "L2");
+    assert.equal(delivered.length, 0, "the guest's completion is not sent as the member");
+    assert.equal(h.gaveUp.some((g) => g.item.lessonId === "L2"), true);
+    assert.equal(h.saved.filter((s) => s.lessonId === "L2").length, 0);
+  });
+
+  test("progress saves are still never retried", async () => {
+    const h = harness2();
+    h.saver.enqueue(item());
+    await h.settle(0, http(503));
+    assert.equal(h.timers.length, 0);
+    assert.equal(h.saver.failures().length, 0);
+  });
+});
+
+describe("flush after the page returns, and pagehide with a deferred completion", () => {
+  test("a flush request that fails after the page is visible again goes straight back to the queue", async () => {
+    const h = harness2();
+    h.saver.enqueue(item()); // ordinary save in flight
+    h.saver.enqueue(completed());
+    h.saver.flush(); // hidden
+    h.saver.resume(); // back within seconds, before the flush request settles
+    await h.settle(1, http(503)); // the flush request now fails
+    assert.equal(h.saver.snapshot().deferred, 0, "nothing is left waiting for a resume that already happened");
+    await h.settle(0, "ok"); // the ordinary save finishes, so the queue can pump the completion again
+    await tick();
+    assert.equal(h.sent.filter((s) => s.kind === "completed").length, 2, "the completion is re-sent");
+    await h.settle(2, "ok");
+    assert.equal(h.saved.filter((s) => s.kind === "completed").length, 1);
+    assert.equal(h.saver.snapshot().reserved, 0, "no stuck reservation");
+  });
+
+  test("closing the page sends a completion that an earlier hide deferred", async () => {
+    const h = harness2();
+    h.saver.enqueue(item());
+    h.saver.enqueue(completed());
+    h.saver.flush(); // hidden
+    await h.settle(1, http(503)); // deferred while hidden
+    assert.equal(h.saver.snapshot().deferred, 1);
+    h.saver.flush(); // pagehide
+    assert.equal(h.sent.filter((s) => s.kind === "completed").length, 2, "sent again, not forgotten");
+    assert.equal(h.saver.snapshot().deferred, 0);
+    await h.settle(2, "ok");
+    assert.equal(h.saved.filter((s) => s.kind === "completed").length, 1);
+  });
+
+  test("a completion can always be asked for again once it is saved or given up", async () => {
+    const h = harness2();
+    h.saver.enqueue(completed());
+    await h.settle(0, "ok");
+    assert.equal(h.saver.enqueue(completed()), true, "reservation released after success");
+  });
+});

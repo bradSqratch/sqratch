@@ -142,7 +142,7 @@ export function ExperienceHubClient({
   experienceSlug: string;
   initialData?: PublicExperienceData | null;
 }) {
-  const { data, loading, error } = useExperience(experienceSlug, initialData);
+  const { data, loading, error, reload } = useExperience(experienceSlug, initialData);
   const [activeTab, setActiveTab] = useState("learn");
   const trackedViewSlugRef = useRef<string | null>(null);
 
@@ -164,7 +164,7 @@ export function ExperienceHubClient({
   }
 
   if (error || !data) {
-    return <ErrorView message={error || "Experience not found."} />;
+    return <ErrorView message={error || "Experience not found."} onRetry={reload} />;
   }
 
   return (

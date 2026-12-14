@@ -24,6 +24,7 @@
  */
 
 import type { OrderDateBasis } from "@/lib/commerce/order-date-basis";
+import { ORDER_ATTRIBUTION_SUPPORTED } from "@/lib/commerce/order-attribution";
 import { parseReportMeta, type ReportMeta } from "@/lib/report-meta";
 import { formatMoneyDisplay, getCurrencyExponent } from "./money";
 
@@ -307,15 +308,8 @@ export function parseBrandConversionAnalytics(data: unknown): BrandConversionAna
   return { ...(data as BrandConversionAnalytics), ...money, ...normalizeBasis(record), storeOrdersByProvider, dailyTrend };
 }
 
-/**
- * Which providers can tie an order back to a SQRATCH click today. Shopify carries the opaque
- * attribution evidence through its cart; Commerce7 does not yet (its order normalizer
- * deliberately sets `attributionToken: null`). A test keeps this in step with that normalizer.
- */
-export const ORDER_ATTRIBUTION_SUPPORTED: Readonly<Record<string, boolean>> = {
-  SHOPIFY: true,
-  COMMERCE7: false,
-};
+// One definition for every surface; re-exported under its existing name.
+export { ORDER_ATTRIBUTION_SUPPORTED } from "@/lib/commerce/order-attribution";
 
 const ATTRIBUTION_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   SHOPIFY: "Shopify",

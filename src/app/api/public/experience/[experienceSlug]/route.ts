@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  createAnalyticsEvent,
   getExperienceAccessContext,
   resolvePublicCampaignId,
 } from "@/lib/experience-access";
 import { loadPublicExperience } from "@/lib/public-experience";
-import { attachSessionCookie, ensureViewerSession } from "@/lib/session";
+import {
+  recordExperienceViewSafely,
+  resolveExperienceSessionId,
+} from "@/lib/public-experience-view";
+import { attachSessionCookie } from "@/lib/session";
 
 export async function GET(
   request: NextRequest,
@@ -23,15 +26,13 @@ export async function GET(
     }
     const { access, data, primaryBrandId, primaryCampaignId } = result;
 
-    const sessionId =
-      access.viewer.sessionId ||
-      (await ensureViewerSession({
-        request,
-        userId: access.viewer.userId,
-        campaignId: primaryCampaignId,
-      }));
+    const sessionId = await resolveExperienceSessionId({
+      access,
+      request,
+      campaignId: primaryCampaignId,
+    });
 
-    if (!access.isCreatorOwner) await createAnalyticsEvent({
+    if (!access.isCreatorOwner) await recordExperienceViewSafely({
       request,
       name: "experience_view",
       brandId: primaryBrandId,
@@ -98,15 +99,13 @@ export async function POST(
         (item) => item.campaignId === resolvedCampaignId,
       ) || null;
 
-    const sessionId =
-      access.viewer.sessionId ||
-      (await ensureViewerSession({
-        request,
-        userId: access.viewer.userId,
-        campaignId: primaryCampaign?.campaignId || null,
-      }));
+    const sessionId = await resolveExperienceSessionId({
+      access,
+      request,
+      campaignId: primaryCampaign?.campaignId || null,
+    });
 
-    if (!access.isCreatorOwner) await createAnalyticsEvent({
+    if (!access.isCreatorOwner) await recordExperienceViewSafely({
       request,
       name: "experience_view",
       brandId: primaryCampaign?.campaign.brand?.id || null,

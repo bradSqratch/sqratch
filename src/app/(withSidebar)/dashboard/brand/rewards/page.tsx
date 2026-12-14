@@ -12,7 +12,7 @@ import { BrandPageShell } from "@/components/brand/page-shell";
 import { RequestError, fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import {
   describeConnectionStatus,
-  describeProviderOperationFailure,
+  describeProviderFailureAfterRefresh,
   PROVIDER_LABELS,
   type OperationFailureView,
   type StatusConnectionState,
@@ -236,7 +236,7 @@ function getCompatibilityBadges(
   return badges;
 }
 
-function ShopifyBrandRewardsPanel() {
+function ShopifyBrandRewardsPanel({ onConnectionChanged }: { onConnectionChanged?: () => void }) {
   const brandFetch = useBrandFetch();
   const [brand, setBrand] = useState<ShopifyStatus>(null);
   const [offers, setOffers] = useState<RewardOffer[]>([]);
@@ -345,7 +345,26 @@ function ShopifyBrandRewardsPanel() {
     }
   }
 
+  /**
+   * Re-reads the shared connection status (the form here and the workspace banner both follow it)
+   * without touching the selected provider or any form field. Returns the fresh status, or null
+   * when it could not be read.
+   */
+  async function refreshConnectionStatus(): Promise<StatusConnectionState | null> {
+    try {
+      const status = await fetchJson<ShopifyStatus>("/api/brand/shopify/status");
+      setBrand(status);
+      setStatusLoadFailed(false);
+      onConnectionChanged?.();
+      return status?.shopifyConnectionStatus ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async function loadProducts() {
+    // A request that succeeds after a failure is a recovery: the connection may have healed.
+    const recovering = productsError !== null;
     setProductsRequested(true);
     setLoadingProducts(true);
     setProductsError(null);
@@ -355,13 +374,15 @@ function ShopifyBrandRewardsPanel() {
         "/api/brand/shopify/products",
       );
       setProducts(productData);
+      if (recovering) void refreshConnectionStatus();
     } catch (productError) {
+      // The failure may be the first sign the connection broke; judge it against fresh status.
       setProductsError(
-        describeProviderOperationFailure({
+        await describeProviderFailureAfterRefresh({
           provider: "SHOPIFY",
           httpStatus: productError instanceof RequestError ? productError.status : null,
           code: productError instanceof RequestError ? productError.code : null,
-          storedStatus: brand?.shopifyConnectionStatus ?? null,
+          refresh: refreshConnectionStatus,
         }),
       );
     } finally {
@@ -1346,7 +1367,7 @@ function RewardsWorkspace() {
           </div>
         </div>
       )}
-      {selected === "COMMERCE7" ? <Commerce7BrandRewardsPanel key="COMMERCE7" /> : <ShopifyBrandRewardsPanel key="SHOPIFY" />}
+      {selected === "COMMERCE7" ? <Commerce7BrandRewardsPanel key="COMMERCE7" /> : <ShopifyBrandRewardsPanel key="SHOPIFY" onConnectionChanged={loadPresence} />}
     </BrandPageShell>
   );
 }

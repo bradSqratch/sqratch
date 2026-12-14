@@ -148,6 +148,8 @@ type PublicShopAccess = {
     sessionId: string | null;
     userId: string | null;
   };
+  /** The session cookie's row is gone; mint a fresh session. */
+  staleSessionCookie?: boolean;
   /** Compatibility projection for older injected test doubles. */
   storedCampaignId?: string | null;
   /**
@@ -254,6 +256,7 @@ export type PublicExperienceProductsDeps = {
     request: NextRequest;
     userId: string | null;
     campaignId: string | null;
+    forceNew?: boolean;
   }): Promise<string>;
   findBrands(brandIds: string[]): Promise<PublicShopBrand[]>;
   /**
@@ -673,6 +676,7 @@ export async function publicExperienceProductsGetImpl(
         request,
         userId: access.viewer.userId,
         campaignId: primaryCampaign?.campaignId || null,
+        forceNew: access.staleSessionCookie === true,
       }));
 
     const candidateBrandIds = new Set<string>();

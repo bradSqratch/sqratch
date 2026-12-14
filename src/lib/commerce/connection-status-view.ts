@@ -299,3 +299,30 @@ export function describeProviderOperationFailure(input: OperationFailureInput): 
     reconnect: null,
   };
 }
+
+/**
+ * A failed provider request is judged against the connection's CURRENT state, not whatever was
+ * loaded with the page: `refresh` re-reads the shared status first. A temporary failure offers
+ * Retry; Reconnect appears only when the refreshed status says the connection needs it. If the
+ * refresh itself fails the status is unknown, so the answer stays "try again" and never
+ * "reconnect".
+ */
+export async function describeProviderFailureAfterRefresh(input: {
+  provider: StatusProvider | null;
+  httpStatus: number | null;
+  code?: string | null;
+  refresh: () => Promise<StatusConnectionState | null>;
+}): Promise<OperationFailureView> {
+  let refreshed: StatusConnectionState | null = null;
+  try {
+    refreshed = await input.refresh();
+  } catch {
+    refreshed = null;
+  }
+  return describeProviderOperationFailure({
+    provider: input.provider,
+    httpStatus: input.httpStatus,
+    code: input.code,
+    storedStatus: refreshed,
+  });
+}

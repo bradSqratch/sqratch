@@ -201,7 +201,8 @@ describe("30-33. brandCommerceOrdersGetImpl", () => {
       },
       { provider: null, financialStatus: null, attributed: "unattributed", cursor: null, limit: null },
     );
-    assert.deepEqual(capturedWhere, { attributionId: null });
+    // Only providers that CAN attribute orders count a missed match as "unattributed".
+    assert.deepEqual(capturedWhere, { attributionId: null, provider: { in: ["SHOPIFY"] } });
   });
 
   // PHASE 19 REPAIR (P1-3): the list DTO must expose the persisted exponent

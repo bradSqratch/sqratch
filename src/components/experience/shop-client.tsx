@@ -40,7 +40,7 @@ export function ExperienceShopClient({
 }: {
   experienceSlug: string;
 }) {
-  const { data, loading, error } = useExperience(experienceSlug);
+  const { data, loading, error, reload } = useExperience(experienceSlug);
 
   // `experience`/`campaign` are stable across pages (the server returns them
   // identically on every page); only `products` accumulates.
@@ -204,7 +204,12 @@ export function ExperienceShopClient({
   }
 
   if (error || !data) {
-    return <ErrorView message={error || "Experience not found."} />;
+    return <ErrorView
+        message={error || "Experience not found."}
+        onRetry={reload}
+        href={`/x/${experienceSlug}`}
+        backLabel="Back to experience"
+      />;
   }
 
   const grouped = groupShopProducts(products);

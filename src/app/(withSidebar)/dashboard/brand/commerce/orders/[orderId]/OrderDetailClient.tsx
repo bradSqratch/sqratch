@@ -7,6 +7,8 @@ import { getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { formatMoneyDisplay } from "@/lib/commerce/money";
+import { ORDER_ATTRIBUTION_LABELS, classifyOrderAttribution } from "@/lib/commerce/order-attribution";
+import { sanitizeOrderListReturnQuery } from "@/lib/commerce/order-list-view";
 
 type CommerceProvider = "SHOPIFY" | "COMMERCE7";
 
@@ -126,6 +128,16 @@ export function OrderDetailClient({ orderId }: { orderId: string }) {
     };
   }, [orderId]);
 
+  // Back returns to the same filtered list the viewer came from (never the order number).
+  const [backHref, setBackHref] = useState("/dashboard/brand/commerce/orders");
+  useEffect(() => {
+    const list = new URLSearchParams(window.location.search).get("list") ?? "";
+    const query = sanitizeOrderListReturnQuery(list);
+    setBackHref(query ? `/dashboard/brand/commerce/orders?${query}` : "/dashboard/brand/commerce/orders");
+  }, []);
+
+  const attribution = order ? classifyOrderAttribution(order) : "unattributed";
+
   return (
     <BrandPageShell title="Order detail" description="Financial summary, line items, and attribution for one order.">
       <PageCard>
@@ -160,12 +172,14 @@ export function OrderDetailClient({ orderId }: { orderId: string }) {
                 </span>
                 <span
                   className={`rounded-full border px-3 py-1 text-xs ${
-                    order.attributed
+                    attribution === "attributed"
                       ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-700 dark:text-emerald-200/90"
-                      : "border-edge/15 bg-glass-5 text-copy-60"
+                      : attribution === "unavailable"
+                        ? "border-amber-400/25 bg-amber-400/10 text-amber-700 dark:text-amber-200/90"
+                        : "border-edge/15 bg-glass-5 text-copy-60"
                   }`}
                 >
-                  {order.attributed ? "Attributed" : "Unattributed"}
+                  {ORDER_ATTRIBUTION_LABELS[attribution]}
                 </span>
               </div>
             </div>
@@ -273,7 +287,7 @@ export function OrderDetailClient({ orderId }: { orderId: string }) {
             </div>
 
             <Button asChild variant="outline" className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10">
-              <Link href="/dashboard/brand/commerce/orders">Back to order operations</Link>
+              <Link href={backHref}>Back to order operations</Link>
             </Button>
           </div>
         )}

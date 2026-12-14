@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { snapshotOf, useUnsavedChanges } from "@/hooks/use-unsaved-changes";
+import { useObjectUrlPreview } from "@/lib/use-object-url-preview";
 
 type BrandProfile = {
   id?: string;
@@ -59,8 +60,9 @@ export default function BrandProfilePage() {
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
-  const [logoPreview, setLogoPreview] = useState<string | null>(null);
-  const [coverPreview, setCoverPreview] = useState<string | null>(null);
+  // One independent preview per image: replacing or cancelling one never revokes the other.
+  const [logoPreview, setLogoPreview] = useObjectUrlPreview();
+  const [coverPreview, setCoverPreview] = useObjectUrlPreview();
 
   useEffect(() => {
     async function load() {
@@ -102,17 +104,6 @@ export default function BrandProfilePage() {
 
     void load();
   }, []);
-
-  useEffect(() => {
-    return () => {
-      if (logoPreview) {
-        URL.revokeObjectURL(logoPreview);
-      }
-      if (coverPreview) {
-        URL.revokeObjectURL(coverPreview);
-      }
-    };
-  }, [coverPreview, logoPreview]);
 
   useUnsavedChanges(
     !loading && (snapshotOf(form) !== baseline || logoFile !== null || coverFile !== null),
@@ -159,14 +150,8 @@ export default function BrandProfilePage() {
       setBaseline(snapshotOf({ ...form, logoUrl, coverImageUrl }));
       setLogoFile(null);
       setCoverFile(null);
-      if (logoPreview) {
-        URL.revokeObjectURL(logoPreview);
-        setLogoPreview(null);
-      }
-      if (coverPreview) {
-        URL.revokeObjectURL(coverPreview);
-        setCoverPreview(null);
-      }
+      setLogoPreview(null);
+      setCoverPreview(null);
       toast.success(exists ? "Brand settings saved." : "Brand profile created.");
       setExists(true);
     } catch (submitError) {
@@ -340,10 +325,7 @@ export default function BrandProfilePage() {
                         const file = event.target.files?.[0];
                         if (!file) return;
                         setLogoFile(file);
-                        if (logoPreview) {
-                          URL.revokeObjectURL(logoPreview);
-                        }
-                        setLogoPreview(URL.createObjectURL(file));
+                        setLogoPreview(file);
                         event.target.value = "";
                       }}
                       disabled={saving}
@@ -367,10 +349,7 @@ export default function BrandProfilePage() {
                           size="sm"
                           disabled={saving}
                           onClick={() => {
-                            if (logoPreview) {
-                              URL.revokeObjectURL(logoPreview);
-                              setLogoPreview(null);
-                            }
+                            setLogoPreview(null);
                             setLogoFile(null);
                           }}
                           className="h-9 rounded-full text-copy-65 hover:text-ink"
@@ -388,10 +367,7 @@ export default function BrandProfilePage() {
                       placeholder="Or paste logo image URL..."
                       aria-label="Logo URL"
                       onChange={(event) => {
-                        if (logoPreview) {
-                          URL.revokeObjectURL(logoPreview);
-                          setLogoPreview(null);
-                        }
+                        setLogoPreview(null);
                         setLogoFile(null);
                         setForm((current) => ({
                           ...current,
@@ -435,10 +411,7 @@ export default function BrandProfilePage() {
                         const file = event.target.files?.[0];
                         if (!file) return;
                         setCoverFile(file);
-                        if (coverPreview) {
-                          URL.revokeObjectURL(coverPreview);
-                        }
-                        setCoverPreview(URL.createObjectURL(file));
+                        setCoverPreview(file);
                         event.target.value = "";
                       }}
                       disabled={saving}
@@ -462,10 +435,7 @@ export default function BrandProfilePage() {
                           size="sm"
                           disabled={saving}
                           onClick={() => {
-                            if (coverPreview) {
-                              URL.revokeObjectURL(coverPreview);
-                              setCoverPreview(null);
-                            }
+                            setCoverPreview(null);
                             setCoverFile(null);
                           }}
                           className="h-9 rounded-full text-copy-65 hover:text-ink"
@@ -483,10 +453,7 @@ export default function BrandProfilePage() {
                       placeholder="Or paste cover image URL..."
                       aria-label="Cover image URL"
                       onChange={(event) => {
-                        if (coverPreview) {
-                          URL.revokeObjectURL(coverPreview);
-                          setCoverPreview(null);
-                        }
+                        setCoverPreview(null);
                         setCoverFile(null);
                         setForm((current) => ({
                           ...current,

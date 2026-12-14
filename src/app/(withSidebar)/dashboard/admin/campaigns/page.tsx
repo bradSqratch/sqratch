@@ -7,6 +7,7 @@ import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { buildBrandOptions, isBrandSelectionValid } from "@/lib/admin-brand-options";
 
 type BrandOption = {
   id: string;
@@ -182,8 +183,9 @@ export default function AdminCampaignsPage() {
 
           <div className="grid gap-4 lg:grid-cols-3">
             <div className="space-y-2">
-              <label className="text-sm text-copy-70">Brand</label>
+              <label htmlFor="admin-campaign-brand" className="text-sm text-copy-70">Brand</label>
               <select
+                id="admin-campaign-brand"
                 value={createForm.brandId}
                 onChange={(event) =>
                   setCreateForm((current) => ({
@@ -193,9 +195,14 @@ export default function AdminCampaignsPage() {
                 }
                 className="h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink outline-none"
               >
-                {data?.brands.map((brand) => (
-                  <option key={brand.id} value={brand.id} className="bg-popover text-popover-foreground">
-                    {brand.name}
+                {buildBrandOptions(data?.brands ?? []).map((option) => (
+                  <option
+                    key={option.value || "placeholder"}
+                    value={option.value}
+                    disabled={option.disabled}
+                    className="bg-popover text-popover-foreground"
+                  >
+                    {option.label}
                   </option>
                 ))}
               </select>
@@ -268,7 +275,7 @@ export default function AdminCampaignsPage() {
               creating ||
               !createForm.name.trim() ||
               !createForm.slug.trim() ||
-              !createForm.brandId
+              !isBrandSelectionValid(createForm.brandId, data?.brands ?? [])
             }
             className="rounded-full border border-edge bg-primary text-primary-foreground"
           >

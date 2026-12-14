@@ -190,13 +190,17 @@ export default async function DashboardPointsPage() {
                   </li>
                   <li className="flex items-center gap-2.5">
                     <GraduationCap className="size-4 shrink-0 text-amber-600/80 dark:text-amber-300/80" aria-hidden="true" />
-                    <span>Complete lessons in an experience</span>
+                    <span>Complete lessons or courses that offer points</span>
                   </li>
                   <li className="flex items-center gap-2.5">
                     <BookOpen className="size-4 shrink-0 text-amber-600/80 dark:text-amber-300/80" aria-hidden="true" />
-                    <span>Finish a course</span>
+                    <span>The points show before you start</span>
                   </li>
                 </ul>
+                <p className="mt-3 text-xs text-copy-55">
+                  Lessons you finish before logging in on this browser count once you log in, as
+                  long as they were eligible for points.
+                </p>
               </div>
             </div>
           </CardContent>

@@ -23,6 +23,11 @@ import {
   type LessonSaveItem,
 } from "@/lib/lesson-progress-queue";
 import {
+  createPlaybackTracker,
+  formatPlaybackTime,
+  resolveResumeStart,
+} from "@/lib/lesson-playback-tracker";
+import {
   lessonRewardLine,
   type ClaimStatus,
   type ParticipationPolicy,
@@ -37,6 +42,7 @@ type LessonYouTubePlayer = {
   getCurrentTime: () => number;
   getDuration: () => number;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
+  cueVideoById?: (options: { videoId: string; startSeconds: number }) => void;
   playVideo?: () => void;
   pauseVideo?: () => void;
   getPlayerState?: () => number;
@@ -171,16 +177,23 @@ type SavedLessonProgress = {
 
 type LessonSaveEvent =
   | { type: "saved"; item: LessonSaveItem; result: SavedLessonProgress }
-  | { type: "gave-up"; item: LessonSaveItem };
+  | { type: "gave-up"; item: LessonSaveItem; retryable: boolean; message: string };
+
+// Who is on the page, so a queued save is never delivered under a different viewer.
+let currentViewerKey: string | undefined;
+
+/** Abort a save the server has not answered within this long; it is then retried. */
+const SAVE_TIMEOUT_MS = 15000;
 
 const lessonSaveListeners = new Set<(event: LessonSaveEvent) => void>();
 
 // One queue for the whole page session, so a pending save outlives the lesson component that
 // requested it (the lesson route is a dynamic segment and remounts on every lesson change).
 const lessonSaver = createLessonProgressSaver<SavedLessonProgress>({
-  send: (item) =>
+  send: (item, signal) =>
     fetchJson<SavedLessonProgress>("/api/progress/lesson", {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json" },
       // The completion must survive the page being closed or navigated away right after the end.
       keepalive: item.kind === "completed",
@@ -196,6 +209,8 @@ const lessonSaver = createLessonProgressSaver<SavedLessonProgress>({
       }),
     }),
   isRetryable: isRetryableSaveError,
+  timeoutMs: SAVE_TIMEOUT_MS,
+  getViewerKey: () => currentViewerKey,
   schedule: (run, delayMs) => {
     window.setTimeout(run, delayMs);
   },
@@ -204,7 +219,14 @@ const lessonSaver = createLessonProgressSaver<SavedLessonProgress>({
   },
   onGiveUp: (item, error) => {
     console.error("Failed to save lesson progress:", error);
-    lessonSaveListeners.forEach((listener) => listener({ type: "gave-up", item }));
+    lessonSaveListeners.forEach((listener) =>
+      listener({
+        type: "gave-up",
+        item,
+        retryable: isRetryableSaveError(error),
+        message: getErrorMessage(error, "Progress could not be saved."),
+      }),
+    );
   },
 });
 
@@ -245,39 +267,69 @@ export function ExperienceLessonClient({
   const ytPlayerRef = useRef<LessonYouTubePlayer | null>(null);
   const ytPollRef = useRef<number | null>(null);
   const resumePositionRef = useRef(0);
+  const resumeCompletedRef = useRef(false);
+  const ytVideoIdRef = useRef<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const playerId = useId();
-  const startedSentRef = useRef(false);
-  const completedSentRef = useRef(false);
-  const completionRequestedRef = useRef(false);
   const lessonIdRef = useRef(lessonId);
-  const lastProgressSentAtRef = useRef(0);
+  // The playback rules (started once, completion once, keep saving after 95%) live in one place so
+  // the YouTube and uploaded players cannot drift apart.
+  const [tracker] = useState(() =>
+    createPlaybackTracker({
+      now: () => Date.now(),
+      enqueue: (save) => {
+        lessonSaver.enqueue({
+          lessonId: lessonIdRef.current,
+          viewerKey: currentViewerKey,
+          ...save,
+        });
+      },
+    }),
+  );
+  const [resumeOffer, setResumeOffer] = useState<{ seconds: number } | null>(null);
+  const [saveFailure, setSaveFailure] = useState<{
+    retryable: boolean;
+    message: string;
+  } | null>(null);
 
   const currentLessonProgress = progress?.lessonProgress[0] || null;
 
   useEffect(() => {
     resumePositionRef.current = currentLessonProgress?.lastPositionSeconds || 0;
-  }, [currentLessonProgress?.lastPositionSeconds]);
+    resumeCompletedRef.current = currentLessonProgress?.isCompleted === true;
+  }, [currentLessonProgress?.lastPositionSeconds, currentLessonProgress?.isCompleted]);
 
   useEffect(() => {
     // Already credited: replays and later ticks need no completion request.
     if (currentLessonProgress?.isCompleted && currentLessonProgress.lessonId === lessonId) {
-      completedSentRef.current = true;
+      tracker.confirmed();
     }
-  }, [currentLessonProgress?.isCompleted, currentLessonProgress?.lessonId, lessonId]);
+  }, [currentLessonProgress?.isCompleted, currentLessonProgress?.lessonId, lessonId, tracker]);
 
   useEffect(() => {
-    startedSentRef.current = false;
-    completedSentRef.current = false;
-    completionRequestedRef.current = false;
+    tracker.reset();
     lessonIdRef.current = lessonId;
-    lastProgressSentAtRef.current = 0;
     resumePositionRef.current = 0;
+    resumeCompletedRef.current = false;
+    setResumeOffer(null);
+    // A completion that could not be saved earlier is still retryable when the viewer comes back.
+    const unsaved = lessonSaver
+      .failures()
+      .find((item) => item.lessonId === lessonId && item.kind === "completed");
+    setSaveFailure(
+      unsaved ? { retryable: true, message: "Progress could not be saved." } : null,
+    );
 
     if (ytPollRef.current) {
       window.clearInterval(ytPollRef.current);
       ytPollRef.current = null;
     }
-  }, [lessonId]);
+  }, [lessonId, tracker]);
+
+  useEffect(() => {
+    if (!data) return;
+    currentViewerKey = data.experience.isLoggedIn ? "member" : "guest";
+  }, [data]);
 
   useEffect(() => {
     async function load() {
@@ -357,15 +409,17 @@ export function ExperienceLessonClient({
       }
 
       if (event.type === "gave-up") {
-        // Allow the next near-end tick or end event to ask again.
         if (event.item.kind === "completed") {
-          completionRequestedRef.current = false;
+          // Allow the next near-end tick or end event to ask again, and tell the viewer.
+          tracker.completionFailed();
+          setSaveFailure({ retryable: event.retryable, message: event.message });
         }
         return;
       }
 
       if (event.item.kind === "completed") {
-        completedSentRef.current = true;
+        tracker.confirmed();
+        setSaveFailure(null);
       }
 
       setProgress((previous) => ({
@@ -382,80 +436,63 @@ export function ExperienceLessonClient({
     };
 
     // A completion still queued behind another save, or waiting to retry, lives only in memory:
-    // send it as the page is hidden or closed.
-    const flushOnLeave = () => {
+    // send it as the page is hidden or closed. If the page was only backgrounded, a transient
+    // failure there defers the completion instead of giving up, and it is re-queued on return.
+    const onVisibility = () => {
       if (document.visibilityState === "hidden") {
         lessonSaver.flush();
+      } else {
+        lessonSaver.resume();
       }
     };
+    const onPageHide = () => lessonSaver.flush();
+    const onPageShow = () => lessonSaver.resume();
 
     lessonSaveListeners.add(listener);
-    document.addEventListener("visibilitychange", flushOnLeave);
-    window.addEventListener("pagehide", lessonSaver.flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       lessonSaveListeners.delete(listener);
-      document.removeEventListener("visibilitychange", flushOnLeave);
-      window.removeEventListener("pagehide", lessonSaver.flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
     };
-  }, []);
+  }, [tracker]);
 
   // Saves go through one shared queue (see lesson-progress-queue.ts): nothing is dropped while
-  // another save is in flight, progress ticks coalesce, and a completion is retried a bounded
-  // number of times. The queue outlives this component, so a completion requested just before
-  // the viewer moves to another lesson is still delivered.
-  const sendProgress = useCallback((
-    seconds: number,
-    eventName: "lesson_started" | "lesson_progress" | "lesson_completed",
-    isCompleted: boolean,
-    duration?: number,
-  ) => {
-    lessonSaver.enqueue({
-      lessonId,
-      kind:
-        eventName === "lesson_completed"
-          ? "completed"
-          : eventName === "lesson_started"
-            ? "started"
-            : "progress",
-      seconds,
-      duration,
-      eventName,
-      isCompleted,
-    });
-  }, [lessonId]);
-
-  // The completion is marked "sent" only when the server confirms the save (see the listener
-  // above); `completionRequestedRef` just stops the same finish from being queued repeatedly.
-  const requestCompletion = useCallback((seconds: number, duration: number) => {
-    if (completedSentRef.current || completionRequestedRef.current) {
-      return;
+  // another save is in flight, progress ticks coalesce, a completion is retried a bounded number
+  // of times, and the queue outlives this component. The completion is marked "sent" only when
+  // the server confirms it (see the listener above).
+  const retrySave = useCallback(() => {
+    if (lessonSaver.retry(lessonId)) {
+      tracker.retrying();
+      setSaveFailure(null);
     }
-    completionRequestedRef.current = true;
-    sendProgress(seconds, "lesson_completed", true, duration);
-  }, [sendProgress]);
+  }, [lessonId, tracker]);
 
-  const maybeSendProgress = useCallback((
-    seconds: number,
-    duration: number,
-    force = false,
-  ) => {
-    const now = Date.now();
-
-    if (!force && now - lastProgressSentAtRef.current < 15000) {
-      return;
+  // The player is already cued at the resume point, so these never seek-and-autoplay behind the
+  // viewer's back: Resume is an explicit Play, Start over only moves the playhead.
+  const startOrResume = useCallback(() => {
+    setResumeOffer(null);
+    if (videoRef.current) {
+      void videoRef.current.play();
+    } else {
+      ytPlayerRef.current?.playVideo?.();
     }
+  }, []);
 
-    lastProgressSentAtRef.current = now;
-
-    const percent = duration > 0 ? seconds / duration : 0;
-
-    if (percent >= 0.95) {
-      requestCompletion(seconds, duration);
-      return;
+  const startOver = useCallback(() => {
+    setResumeOffer(null);
+    if (videoRef.current) {
+      videoRef.current.currentTime = 0;
+    } else if (ytVideoIdRef.current) {
+      ytPlayerRef.current?.cueVideoById?.({
+        videoId: ytVideoIdRef.current,
+        startSeconds: 0,
+      });
     }
-
-    sendProgress(seconds, "lesson_progress", false, duration);
-  }, [requestCompletion, sendProgress]);
+  }, []);
 
   function handleOpenProduct(product: LessonProductsResponse["items"][number]) {
     // Every item here is a `CampaignLessonProduct` (see the GET route this list
@@ -509,19 +546,36 @@ export function ExperienceLessonClient({
         return;
       }
 
+      ytVideoIdRef.current = videoId;
+      // Cue at the saved position instead of seeking once ready: seeking a ready player can start
+      // playback, which would report a start (and even a finish) without the viewer pressing Play.
+      const initialStart = resolveResumeStart({
+        lastPositionSeconds: resumePositionRef.current,
+        isCompleted: resumeCompletedRef.current,
+      });
+
       ytPlayerRef.current = new YT.Player(playerId, {
         videoId,
         playerVars: {
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
+          ...(initialStart.startSeconds > 0
+            ? { start: initialStart.startSeconds }
+            : {}),
         },
         events: {
           onReady: (event: { target: LessonYouTubePlayer }) => {
-            const resumeAt = resumePositionRef.current;
-            if (resumeAt > 0) {
-              event.target.seekTo(resumeAt, true);
+            // The duration is only known now: a position at the very end restarts instead.
+            const plan = resolveResumeStart({
+              lastPositionSeconds: resumePositionRef.current,
+              isCompleted: resumeCompletedRef.current,
+              durationSeconds: event.target.getDuration(),
+            });
+            if (initialStart.startSeconds > 0 && plan.startSeconds === 0) {
+              event.target.cueVideoById?.({ videoId, startSeconds: 0 });
             }
+            setResumeOffer(plan.offer ? { seconds: plan.startSeconds } : null);
           },
           onStateChange: (event: {
             target: LessonYouTubePlayer;
@@ -531,15 +585,8 @@ export function ExperienceLessonClient({
             const playerState = (window as LessonWindow).YT?.PlayerState;
 
             if (event.data === playerState?.PLAYING) {
-              if (!startedSentRef.current) {
-                startedSentRef.current = true;
-                sendProgress(
-                  player.getCurrentTime(),
-                  "lesson_started",
-                  false,
-                  player.getDuration(),
-                );
-              }
+              setResumeOffer(null);
+              tracker.playing(player.getCurrentTime(), player.getDuration());
 
               if (ytPollRef.current) {
                 window.clearInterval(ytPollRef.current);
@@ -548,7 +595,7 @@ export function ExperienceLessonClient({
               ytPollRef.current = window.setInterval(() => {
                 const currentTime = player.getCurrentTime();
                 const duration = player.getDuration();
-                maybeSendProgress(currentTime, duration);
+                tracker.tick(currentTime, duration);
               }, 5000);
             }
 
@@ -559,7 +606,7 @@ export function ExperienceLessonClient({
               }
               const currentTime = player.getCurrentTime();
               const duration = player.getDuration();
-              maybeSendProgress(currentTime, duration, true);
+              tracker.tick(currentTime, duration, true);
             }
 
             if (event.data === playerState?.ENDED) {
@@ -567,7 +614,7 @@ export function ExperienceLessonClient({
                 window.clearInterval(ytPollRef.current);
                 ytPollRef.current = null;
               }
-              requestCompletion(player.getDuration(), player.getDuration());
+              tracker.ended(player.getDuration());
             }
           },
         },
@@ -588,10 +635,8 @@ export function ExperienceLessonClient({
     data?.lesson.videoSource,
     data?.lesson.youtubeUrl,
     lessonId,
-    maybeSendProgress,
     playerId,
-    requestCompletion,
-    sendProgress,
+    tracker,
   ]);
 
   if (loading) {
@@ -599,7 +644,12 @@ export function ExperienceLessonClient({
   }
 
   if (error || !data) {
-    return <ErrorView message={error || "Lesson not found."} />;
+    return <ErrorView
+        message={error || "Lesson not found."}
+        onRetry={() => window.location.reload()}
+        href={`/x/${experienceSlug}`}
+        backLabel="Back to experience"
+      />;
   }
 
   const policy: ParticipationPolicy =
@@ -660,43 +710,43 @@ export function ExperienceLessonClient({
 
               {data.lesson.videoSource === "UPLOAD" && data.lesson.videoAssetUrl ? (
                 <video
+                  ref={videoRef}
                   controls
                   className="aspect-video w-full rounded-3xl border border-edge/10 bg-black"
                   src={data.lesson.videoAssetUrl}
                   onLoadedMetadata={(event) => {
-                    const resumeAt =
-                      currentLessonProgress?.lastPositionSeconds || 0;
-
-                    if (
-                      resumeAt > 0 &&
-                      event.currentTarget.duration > resumeAt + 5
-                    ) {
-                      event.currentTarget.currentTime = resumeAt;
+                    // Position the playhead only; never start playback.
+                    const plan = resolveResumeStart({
+                      lastPositionSeconds: resumePositionRef.current,
+                      isCompleted: resumeCompletedRef.current,
+                      durationSeconds: event.currentTarget.duration,
+                    });
+                    if (plan.startSeconds > 0) {
+                      event.currentTarget.currentTime = plan.startSeconds;
                     }
+                    setResumeOffer(plan.offer ? { seconds: plan.startSeconds } : null);
                   }}
                   onPlay={(event) => {
-                    if (!startedSentRef.current) {
-                      startedSentRef.current = true;
-                      sendProgress(
-                        event.currentTarget.currentTime,
-                        "lesson_started",
-                        false,
-                        event.currentTarget.duration,
-                      );
-                    }
+                    setResumeOffer(null);
+                    tracker.playing(
+                      event.currentTarget.currentTime,
+                      event.currentTarget.duration,
+                    );
                   }}
+                  onPause={(event) =>
+                    tracker.tick(
+                      event.currentTarget.currentTime,
+                      event.currentTarget.duration,
+                      true,
+                    )
+                  }
                   onTimeUpdate={(event) =>
-                    maybeSendProgress(
+                    tracker.tick(
                       event.currentTarget.currentTime,
                       event.currentTarget.duration,
                     )
                   }
-                  onEnded={(event) => {
-                    requestCompletion(
-                      event.currentTarget.duration,
-                      event.currentTarget.duration,
-                    );
-                  }}
+                  onEnded={(event) => tracker.ended(event.currentTarget.duration)}
                 />
               ) : (
                 <div
@@ -704,6 +754,54 @@ export function ExperienceLessonClient({
                   className="aspect-video w-full overflow-hidden rounded-3xl border border-edge/10 bg-black"
                 />
               )}
+
+              {resumeOffer ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-copy-70">
+                  <span className="tabular-nums">
+                    Resumes at {formatPlaybackTime(resumeOffer.seconds)}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="rounded-full"
+                    onClick={startOrResume}
+                  >
+                    Resume
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="rounded-full border-edge/20 bg-transparent"
+                    onClick={startOver}
+                  >
+                    Start over
+                  </Button>
+                </div>
+              ) : null}
+
+              {saveFailure ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200"
+                >
+                  <span>
+                    Progress not saved.
+                    {saveFailure.retryable ? "" : ` ${saveFailure.message}`}
+                  </span>
+                  {saveFailure.retryable ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="rounded-full border-amber-500/40 bg-transparent"
+                      onClick={retrySave}
+                    >
+                      Retry
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
 
               {rewardLine ? (
                 <p className="text-sm font-medium text-copy-70">{rewardLine}</p>

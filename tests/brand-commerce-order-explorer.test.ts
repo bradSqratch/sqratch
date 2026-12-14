@@ -201,7 +201,10 @@ describe("PHASE B — filters", () => {
 
     const unattributed = capturingDeps();
     await brandCommerceOrdersGetImpl(unattributed.deps, { attributed: "unattributed" });
-    assert.deepEqual(unattributed.captured.input?.attributionWhere, { attributionId: null });
+    assert.deepEqual(unattributed.captured.input?.attributionWhere, {
+      attributionId: null,
+      provider: { in: ["SHOPIFY"] },
+    });
   });
 
   test("an unknown enum value is IGNORED (no filter), never turned into a match-nothing query", async () => {
@@ -235,7 +238,7 @@ describe("PHASE B — filters", () => {
     assert.equal(input?.connectionId, "conn-1");
     assert.equal(input?.financialStatus, "PARTIALLY_REFUNDED");
     assert.equal(input?.fulfillmentStatus, "FULFILLED");
-    assert.deepEqual(input?.attributionWhere, { attributionId: null });
+    assert.deepEqual(input?.attributionWhere, { attributionId: null, provider: { in: ["SHOPIFY"] } });
     assert.ok(input?.orderNumberWhere.orderNumber);
     assert.ok(input?.dateWhere.OR);
   });
@@ -498,7 +501,7 @@ describe("PHASE B — provider parity and the Commerce7 partial-refund case", ()
       [
         "attributed", "connectionId", "currencyCode", "financialStatus", "fulfillmentStatus",
         "id", "minorUnitExponent", "netRevenueMinor", "orderDate", "orderNumber", "provider",
-        "totalMinor", "totalRefundedMinor", "updatedAt",
+        "receivedAt", "storeOrderDate", "totalMinor", "totalRefundedMinor", "updatedAt",
       ].sort(),
     );
   });
@@ -705,7 +708,8 @@ describe("PHASE B — order explorer client wiring", () => {
     const rowStart = source.indexOf("function OrderExplorerRow(");
     const rowBody = source.slice(rowStart, rowStart + 2200);
     assert.match(rowBody, /<a\s/);
-    assert.match(rowBody, /href=\{`\/dashboard\/brand\/commerce\/orders\/\$\{row\.id\}`\}/);
+    // The detail link carries the sanitized list filters so Back returns to the same view.
+    assert.match(rowBody, /href=\{`\/dashboard\/brand\/commerce\/orders\/\$\{row\.id\}\$\{listQuery/);
     assert.match(rowBody, /focus-visible:ring/);
   });
 
@@ -854,6 +858,8 @@ describe("PHASE B — deep-linked filters are seeded from the URL", () => {
     const imports = orderList.match(/^import .*/gm) ?? [];
     assert.ok(imports.length > 0, "expected order-list.ts to have at least one import");
     for (const line of imports) {
+      // order-attribution.ts has no imports at all, so it is safe for the client bundle.
+      if (/from "\.\/order-attribution"/.test(line)) continue;
       assert.match(line, /^import type /, `non-type import would reach the client bundle: ${line}`);
     }
   });

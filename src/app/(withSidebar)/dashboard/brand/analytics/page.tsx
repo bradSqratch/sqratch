@@ -1023,6 +1023,9 @@ function ConversionAnalyticsSection({
             {/* PHASE D7 — deep-links into the Order Explorer already filtered
                 to attributed orders. Analytics stays READ-ONLY: there are
                 deliberately no Catch Up / Reconcile / webhook controls here. */}
+            {/* Hidden when no provider in the period can attribute orders: the link would open an
+                empty list that reads as missed sales (the all-orders link below stays). */}
+            {!isAttributionUnavailable(data) ? (
             <Button
               asChild
               size="sm"
@@ -1037,6 +1040,7 @@ function ConversionAnalyticsSection({
                 View attributed orders
               </Link>
             </Button>
+            ) : null}
             <Button
               asChild
               size="sm"

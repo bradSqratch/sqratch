@@ -85,9 +85,22 @@ export async function ensureViewerSession(options?: {
   userId?: string | null;
   campaignId?: string | null;
   qrCodeId?: string | null;
+  /** Ignore the cookie's id (its row is gone) and mint a fresh session. */
+  forceNew?: boolean;
 }) {
-  const sessionId =
-    (await getSessionIdFromRequest(options?.request)) || generateSessionId();
+  const cookieId = options?.forceNew ? null : await getSessionIdFromRequest(options?.request);
+  let sessionId = cookieId || generateSessionId();
+
+  // A cookie can outlive its UserSession row. Recreating the row under the same id would revive
+  // the dead session's anonymous unlocks (CampaignUnlock.anonKey has no foreign key), so a
+  // missing row gets a fresh server-generated id instead.
+  if (cookieId) {
+    const existing = await prisma.userSession.findUnique({
+      where: { id: cookieId },
+      select: { id: true },
+    });
+    if (!existing) sessionId = generateSessionId();
+  }
 
   await prisma.userSession.upsert({
     where: { id: sessionId },

@@ -31,6 +31,7 @@ export async function GET(
         title: true,
         description: true,
         access: true,
+        completionPointsReward: true,
         lessons: {
           where: { isActive: true },
           orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
@@ -88,6 +89,7 @@ export async function GET(
           title: course.title,
           description: course.description,
           access: course.access,
+          completionPointsReward: course.completionPointsReward,
           lessons: canAccess ? course.lessons : [],
         },
         canAccess,

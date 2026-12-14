@@ -5,6 +5,7 @@ import SiteFooter from "@/components/home/site-footer";
 import { ShieldCheck } from "lucide-react";
 import { ContactBlock } from "@/components/contact/contact-block";
 import { PageFade } from "@/components/ui/page-fade";
+import { SUPPORT_TOPICS } from "@/lib/support-topics";
 
 export const metadata: Metadata = {
   title: "Support | SQRATCH",
@@ -34,14 +35,33 @@ export default function SupportPage() {
               Contact SQRATCH
             </PageFade>
             <PageFade as="p" variant="supporting-text" className="mt-4 text-[16px] leading-[160%] text-copy-75 sm:text-[18px]">
-              For account help, Shopify app questions, rewards, product links,
-              or platform issues, contact SQRATCH support.
+              Common fixes are below. If they do not solve it, contact SQRATCH support
+              for account help, Shopify or Commerce7 questions, rewards, product links,
+              or platform issues.
             </PageFade>
           </div>
 
-          <PageFade as="section" variant="card" className="mt-10 rounded-[28px] border border-edge/15 bg-glass-6 p-6 shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_30px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:p-8 lg:p-10">
+          <PageFade as="section" variant="card" className="mt-10 rounded-[28px] border border-edge/15 bg-glass-6 p-6 backdrop-blur-xl sm:p-8">
+            <h2 className="text-[22px] font-semibold tracking-[-0.01em] text-ink">Fix it yourself first</h2>
+            <div className="mt-4 divide-y divide-edge/10">
+              {SUPPORT_TOPICS.map((topic) => (
+                <details key={topic.id} className="group py-3">
+                  <summary className="cursor-pointer list-none text-[16px] font-medium text-ink marker:hidden">
+                    {topic.title}
+                  </summary>
+                  <ul className="mt-3 list-disc space-y-2 pl-5 text-[15px] leading-[150%] text-copy-75">
+                    {topic.steps.map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ul>
+                </details>
+              ))}
+            </div>
+          </PageFade>
+
+          <PageFade as="section" variant="card" className="mt-6 rounded-[28px] border border-edge/15 bg-glass-6 p-6 shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_30px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:p-8 lg:p-10">
             <ContactBlock
-              supportNote="Use this address for SQRATCH account access, Shopify app installation, reward discount, and technical support."
+              supportNote="Use this address for SQRATCH account access, Shopify or Commerce7 installation, reward discount, and technical support."
               pressNote="Use this address for press, speaking, and media inquiries."
               extra={
                 <div className="rounded-[20px] border border-edge/10 bg-inset/25 p-6 md:col-span-2">
