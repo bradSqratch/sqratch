@@ -13,8 +13,7 @@ import { redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/options";
 import { Card, CardContent } from "@/components/ui/card";
-import { Commerce7RewardsClient } from "@/components/rewards/commerce7-rewards-client";
-import { ShopifyRewardsClient } from "@/components/rewards/shopify-rewards-client";
+import { RewardsToClaim } from "@/components/rewards/rewards-to-claim";
 import {
   formatRewardMoney,
   formatRewardPercentage,
@@ -210,8 +209,7 @@ export default async function DashboardPointsPage() {
           <h2 id="rewards-to-claim" className="text-xl font-semibold">
             Rewards you can claim
           </h2>
-          <ShopifyRewardsClient />
-          <Commerce7RewardsClient key={session.user.id} showErrors showPoints={false} />
+          <RewardsToClaim userKey={session.user.id} />
         </section>
 
         <Card className="rounded-2xl border border-edge/15 bg-glass-6 py-0 backdrop-blur-xl shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.35)]">

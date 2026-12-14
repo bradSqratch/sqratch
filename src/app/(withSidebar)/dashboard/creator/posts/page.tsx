@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CreatorPageShell } from "@/components/creator/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard } from "@/components/experience/experience-shell";
@@ -25,25 +25,25 @@ export default function CreatorPostsIndexPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    async function load() {
-      setLoading(true);
-      setError(null);
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
 
-      try {
-        const data = await fetchJson<ExperienceListItem[]>(
-          "/api/creator/experiences",
-        );
-        setExperiences(data);
-      } catch (loadError) {
-        setError(getErrorMessage(loadError, "Failed to load creator posts."));
-      } finally {
-        setLoading(false);
-      }
+    try {
+      const data = await fetchJson<ExperienceListItem[]>(
+        "/api/creator/experiences",
+      );
+      setExperiences(data);
+    } catch (loadError) {
+      setError(getErrorMessage(loadError, "Failed to load creator posts."));
+    } finally {
+      setLoading(false);
     }
-
-    void load();
   }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   return (
     <CreatorPageShell
@@ -56,7 +56,14 @@ export default function CreatorPostsIndexPage() {
         </PageCard>
       ) : error ? (
         <PageCard>
-          <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+          <div role="alert" className="flex flex-wrap items-center gap-3">
+            <p className="min-w-0 break-words text-sm text-red-700 dark:text-red-300">
+              {error}
+            </p>
+            <Button type="button" variant="outline" onClick={() => void load()}>
+              Retry
+            </Button>
+          </div>
         </PageCard>
       ) : experiences.length === 0 ? (
         <PageCard>

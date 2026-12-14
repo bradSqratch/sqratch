@@ -3,10 +3,10 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AuthPageShell, authButtonClass, authInputClass } from "@/components/auth/auth-page-shell";
-import { PASSWORD_POLICY_MESSAGE, validatePassword } from "@/lib/password-policy";
+import { AuthPageShell, authButtonClass, authInputClass, authLinkClass } from "@/components/auth/auth-page-shell";
+import { PasswordInput } from "@/components/auth/password-input";
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PASSWORD_POLICY_MESSAGE, validatePassword } from "@/lib/password-policy";
 
 type Phase = "reading" | "no_token" | "form" | "done";
 
@@ -82,7 +82,7 @@ export default function ResetPasswordPage() {
           <p role="alert" className="text-red-700 dark:text-red-400">
             {error ?? "This reset link is invalid or has expired. Request a new one."}
           </p>
-          <Link href="/forgot-password" className="text-sm text-ink underline">
+          <Link href="/forgot-password" className={`text-sm text-ink ${authLinkClass}`}>
             Request a new link
           </Link>
         </div>
@@ -97,7 +97,7 @@ export default function ResetPasswordPage() {
           <p role="status" className="text-green-700 dark:text-green-400">
             Your password has been changed and you have been signed out everywhere.
           </p>
-          <Link href="/login" className="text-sm text-ink underline">
+          <Link href="/login" className={`text-sm text-ink ${authLinkClass}`}>
             Log in with your new password
           </Link>
         </div>
@@ -106,7 +106,7 @@ export default function ResetPasswordPage() {
   }
 
   return (
-    <AuthPageShell title="Choose a new password" subtitle="Use at least 8 characters with a letter and a number.">
+    <AuthPageShell title="Choose a new password">
       <form onSubmit={onSubmit} className="space-y-5" noValidate>
         {error ? (
           <p role="alert" className="text-center text-[14px] text-red-700 dark:text-red-400">
@@ -117,22 +117,24 @@ export default function ResetPasswordPage() {
           <Label htmlFor="password" className="pl-1 text-copy-70">
             New password
           </Label>
-          <Input
+          <PasswordInput
             id="password"
-            type="password"
             autoComplete="new-password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             className={authInputClass}
+            aria-describedby="password-hint"
           />
+          <p id="password-hint" className="mt-2 pl-1 text-sm text-copy-65">
+            Use {PASSWORD_MIN_LENGTH}-{PASSWORD_MAX_LENGTH} characters with at least one letter and one number.
+          </p>
         </div>
         <div>
           <Label htmlFor="confirmPassword" className="pl-1 text-copy-70">
             Confirm new password
           </Label>
-          <Input
+          <PasswordInput
             id="confirmPassword"
-            type="password"
             autoComplete="new-password"
             value={confirmPassword}
             onChange={(event) => setConfirmPassword(event.target.value)}
@@ -140,7 +142,7 @@ export default function ResetPasswordPage() {
           />
         </div>
         <Button type="submit" disabled={submitting || !password || !confirmPassword} className={authButtonClass}>
-          {submitting ? "Saving..." : "Change password"}
+          {submitting ? "Saving…" : "Change password"}
         </Button>
       </form>
     </AuthPageShell>

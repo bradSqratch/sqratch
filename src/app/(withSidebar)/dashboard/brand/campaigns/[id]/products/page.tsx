@@ -155,7 +155,7 @@ export default function BrandCampaignProductsPage({ params }: { params: { id: st
   }
 
   return <BrandPageShell
-    title={data ? `${data.campaign.name} Products` : "Campaign Products"}
+    title="Campaign products"
     description="Assign eligible, available brand catalog products to this campaign. Campaign assignment and generic Brand storefront visibility operate independently."
   >
     <PageCard>
@@ -166,13 +166,19 @@ export default function BrandCampaignProductsPage({ params }: { params: { id: st
         <Input aria-label="Search catalog products" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search catalog products" className="max-w-xl border-edge/10 bg-inset/20 text-ink placeholder:text-copy-35" />
       </div>
     </PageCard>
-    {error && <PageCard><p className="text-sm text-red-700 dark:text-red-300">{error}</p></PageCard>}
-    {!data ? <PageCard><p className="text-sm text-copy-65">Loading catalog...</p></PageCard> : <div className="space-y-4">
+    {error && <PageCard><div className="flex flex-wrap items-center justify-between gap-3"><p className="min-w-0 break-words text-sm text-red-700 dark:text-red-300">{error}</p><Button type="button" variant="outline" onClick={() => void load()} className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10">Retry</Button></div></PageCard>}
+    {!data ? <PageCard><p className="text-sm text-copy-65">Loading catalog...</p></PageCard> : <section aria-label="Catalog results" className="space-y-4">
       {data.products.map((product) => {
         const action = campaignAssignmentAction(product);
         const active = product.assignment?.isActive;
         const explanation = explainCampaignProductVisibility(product);
         const reasonId = `campaign-product-reason-${product.brandCommerceProductId}`;
+        // Visible text stays inside the accessible name (label-in-name), with the product appended.
+        const assignName = action.label === "Deactivate"
+          ? `Deactivate campaign assignment: ${product.title}`
+          : action.label === "Reactivate"
+            ? `Reactivate campaign assignment: ${product.title}`
+            : `Assign to campaign: ${product.title}`;
         return <PageCard key={product.brandCommerceProductId}>
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex gap-4">
@@ -208,7 +214,7 @@ export default function BrandCampaignProductsPage({ params }: { params: { id: st
             <div className="flex flex-wrap items-center gap-3">
               {product.assignment && <label className="text-xs text-copy-55">Order <Input aria-label={`Display order for ${product.title}`} type="number" min={0} max={1000000} defaultValue={product.assignment.displayOrder} onBlur={(event) => void saveOrder(product, event.target.value)} disabled={saving === product.brandCommerceProductId} className="ml-2 inline-flex h-8 w-24 border-edge/10 bg-inset/20 text-ink" /></label>}
               <div className="flex flex-col items-end gap-1">
-                <Button type="button" disabled={saving === product.brandCommerceProductId || action.disabled} aria-describedby={action.reason ? reasonId : undefined} onClick={() => void assign(product)} className="rounded-full border border-edge bg-primary text-primary-foreground">
+                <Button type="button" disabled={saving === product.brandCommerceProductId || action.disabled} aria-label={saving === product.brandCommerceProductId ? `Saving ${product.title}` : assignName} aria-describedby={action.reason ? reasonId : undefined} onClick={() => void assign(product)} className="rounded-full border border-edge bg-primary text-primary-foreground">
                   {saving === product.brandCommerceProductId ? "Saving..." : action.label === "Deactivate" ? "Deactivate campaign assignment" : action.label === "Reactivate" ? "Reactivate campaign assignment" : "Assign to campaign"}
                 </Button>
                 {action.reason && <p id={reasonId} className="max-w-xs text-right text-xs text-copy-50">{action.reason}</p>}
@@ -219,6 +225,6 @@ export default function BrandCampaignProductsPage({ params }: { params: { id: st
       })}
       {data.products.length === 0 && <PageCard><p className="text-sm text-copy-65">No persisted brand catalog products match this search.</p></PageCard>}
       {meta?.hasNextPage && meta.nextCursor && <div className="flex justify-center"><Button type="button" variant="outline" disabled={saving === "more"} onClick={() => { setSaving("more"); void load(meta.nextCursor ?? undefined, true).finally(() => setSaving(null)); }} className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10">{saving === "more" ? "Loading..." : "Load more products"}</Button></div>}
-    </div>}
+    </section>}
   </BrandPageShell>;
 }

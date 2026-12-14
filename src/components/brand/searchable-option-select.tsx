@@ -144,13 +144,23 @@ export function SearchableOptionSelect({
         onKeyDown={(event) => {
           if (event.key === "Escape") close();
         }}
-        className="h-10 min-w-[220px] max-w-[280px] truncate rounded-xl border border-edge/10 bg-inset/20 px-3 text-left text-sm text-ink"
+        className="relative h-9 min-w-[220px] max-w-[280px] truncate rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-left text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
       >
         {value ? value.name : allLabel}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-copy-55"
+        >
+          <path d="m5 8 5 5 5-5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
       {open ? (
         <div
-          className="absolute left-0 top-12 z-30 w-[320px] rounded-xl border border-edge/20 bg-card p-3 shadow-xl dark:bg-[#050814]"
+          className="absolute left-0 top-11 z-30 w-[min(320px,calc(100vw-2rem))] rounded-xl border border-edge/20 bg-card p-3 shadow-xl dark:bg-[#050814]"
           role="group"
           aria-label={`${label} choices`}
           onKeyDown={(event) => {

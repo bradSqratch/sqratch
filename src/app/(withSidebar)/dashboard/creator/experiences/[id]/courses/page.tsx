@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { CreatorPageShell } from "@/components/creator/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
@@ -10,6 +10,13 @@ import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { snapshotOf, useUnsavedChanges } from "@/hooks/use-unsaved-changes";
+import {
+  courseDraftFromSaved,
+  isCourseDraftDirty,
+  summarizeCourse,
+  type CourseDraft,
+} from "@/lib/course-draft";
 
 type Course = {
   id: string;
@@ -55,6 +62,8 @@ export default function CreatorExperienceCoursesPage({
   const [savingId, setSavingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useUnsavedChanges(snapshotOf(newCourse) !== snapshotOf(emptyCourse));
 
   const load = useCallback(async () => {
     setError(null);
@@ -105,7 +114,7 @@ export default function CreatorExperienceCoursesPage({
     }
   }
 
-  async function saveCourse(course: Course) {
+  async function saveCourse(course: CourseDraft) {
     if (savingNew || savingId || deletingId) {
       return;
     }
@@ -159,19 +168,60 @@ export default function CreatorExperienceCoursesPage({
       title={data ? `${data.experience.title} Courses` : "Manage Courses"}
       description="Create and update the courses under this experience, control whether they are public or private, and jump into lesson management."
       actions={
-        data ? (
+        <div className="flex flex-wrap gap-3">
           <Button
             asChild
             variant="outline"
             className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
           >
-            <Link href={`/dashboard/creator/experiences/${experienceId}/edit`}>
-              Edit experience
-            </Link>
+            <Link href="/dashboard/creator/experiences">Back to experiences</Link>
           </Button>
-        ) : null
+          {data ? (
+            <Button
+              asChild
+              variant="outline"
+              className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+            >
+              <Link href={`/dashboard/creator/experiences/${experienceId}/edit`}>
+                Edit experience
+              </Link>
+            </Button>
+          ) : null}
+        </div>
       }
     >
+      {error && (
+        <PageCard>
+          <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+        </PageCard>
+      )}
+
+      {!data ? (
+        <PageCard>
+          <p className="text-sm text-copy-65">Loading courses...</p>
+        </PageCard>
+      ) : data.courses.length === 0 ? (
+        <PageCard>
+          <p className="text-sm text-copy-65">
+            No courses yet. Create a course below, then open Manage lessons on that course to add lessons.
+          </p>
+        </PageCard>
+      ) : (
+        <div className="space-y-5">
+          {data.courses.map((course) => (
+            <EditableCourseCard
+              key={course.id}
+              course={course}
+              saving={savingId === course.id}
+              deleting={deletingId === course.id}
+              disabled={savingNew || savingId !== null || deletingId !== null}
+              onSave={saveCourse}
+              onDelete={deleteCourse}
+            />
+          ))}
+        </div>
+      )}
+
       <PageCard>
         <h2 className="text-xl font-semibold">Create course</h2>
         <p className="mt-2 text-sm text-copy-60">
@@ -270,38 +320,6 @@ export default function CreatorExperienceCoursesPage({
           </Button>
         </div>
       </PageCard>
-
-      {error && (
-        <PageCard>
-          <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
-        </PageCard>
-      )}
-
-      {!data ? (
-        <PageCard>
-          <p className="text-sm text-copy-65">Loading courses...</p>
-        </PageCard>
-      ) : data.courses.length === 0 ? (
-        <PageCard>
-          <p className="text-sm text-copy-65">
-            No courses yet. Create a course above, then open Manage lessons on that course to add lessons.
-          </p>
-        </PageCard>
-      ) : (
-        <div className="space-y-5">
-          {data.courses.map((course) => (
-            <EditableCourseCard
-              key={course.id}
-              course={course}
-              saving={savingId === course.id}
-              deleting={deletingId === course.id}
-              disabled={savingNew || savingId !== null || deletingId !== null}
-              onSave={saveCourse}
-              onDelete={deleteCourse}
-            />
-          ))}
-        </div>
-      )}
     </CreatorPageShell>
   );
 }
@@ -318,19 +336,51 @@ function EditableCourseCard({
   saving: boolean;
   deleting: boolean;
   disabled: boolean;
-  onSave: (course: Course) => Promise<void>;
+  onSave: (course: CourseDraft) => Promise<void>;
   onDelete: (courseId: string) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState(course);
+  // Keyed on the saved values (not the course object): reloading the list after
+  // another card saves or deletes recreates every object but must not wipe this
+  // card's unsaved edits.
+  const savedDraft = useMemo<CourseDraft>(
+    () =>
+      courseDraftFromSaved({
+        id: course.id,
+        title: course.title,
+        description: course.description,
+        access: course.access,
+        sortOrder: course.sortOrder,
+        completionPointsReward: course.completionPointsReward,
+      }),
+    [
+      course.id,
+      course.title,
+      course.description,
+      course.access,
+      course.sortOrder,
+      course.completionPointsReward,
+    ],
+  );
+  const [draft, setDraft] = useState<CourseDraft>(savedDraft);
 
   useEffect(() => {
-    setDraft(course);
-  }, [course]);
+    setDraft(savedDraft);
+  }, [savedDraft]);
+
+  useUnsavedChanges(isCourseDraftDirty(draft, savedDraft));
+
+  const summary = summarizeCourse(course);
 
   const lessonManagementHref = `/dashboard/creator/courses/${course.id}/lessons`;
 
   return (
     <PageCard>
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-copy-70">
+        <span className="min-w-0 break-words text-sm font-medium text-ink">{course.title}</span>
+        <span className="rounded-full border border-edge/15 px-2.5 py-0.5">{summary.accessLabel}</span>
+        <span className="rounded-full border border-edge/15 px-2.5 py-0.5 tabular-nums">{summary.pointsLabel}</span>
+        <span className="rounded-full border border-edge/15 px-2.5 py-0.5 tabular-nums">{summary.lessonCountLabel}</span>
+      </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-2">
           <p className="text-sm text-copy-70">Course title</p>

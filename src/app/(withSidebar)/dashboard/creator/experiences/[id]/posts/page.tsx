@@ -226,6 +226,51 @@ export default function CreatorExperiencePostsPage({
             </div>
           </PageCard>
 
+          <div className="space-y-5">
+            {postsData.posts.length === 0 ? (
+              <PageCard>
+                <p className="text-sm text-copy-65">
+                  No posts published for this experience yet.
+                </p>
+              </PageCard>
+            ) : (
+              postsData.posts.map((post) => (
+                <PageCard key={post.id}>
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <h2 className="text-xl font-semibold">
+                          {post.title || "Untitled post"}
+                        </h2>
+                        {post.isPinned && (
+                          <span className="rounded-full border border-amber-300/30 bg-amber-400/10 px-3 py-1 text-xs text-amber-700 dark:text-amber-200">
+                            Pinned
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-2 text-sm text-copy-50">
+                        {formatDate(post.createdAt)}
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-edge/10 bg-inset/20 px-4 py-3 text-center">
+                      <p className="text-xs uppercase tracking-[0.24em] text-copy-45">
+                        Comments
+                      </p>
+                      <p className="mt-2 text-2xl font-semibold">
+                        {post.commentCount}
+                      </p>
+                    </div>
+                  </div>
+
+                  <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-copy-75">
+                    {post.body}
+                  </p>
+                </PageCard>
+              ))
+            )}
+          </div>
+
           <PageCard>
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -281,51 +326,6 @@ export default function CreatorExperiencePostsPage({
               )}
             </form>
           </PageCard>
-
-          <div className="space-y-5">
-            {postsData.posts.length === 0 ? (
-              <PageCard>
-                <p className="text-sm text-copy-65">
-                  No posts published for this experience yet.
-                </p>
-              </PageCard>
-            ) : (
-              postsData.posts.map((post) => (
-                <PageCard key={post.id}>
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-3">
-                        <h2 className="text-xl font-semibold">
-                          {post.title || "Untitled post"}
-                        </h2>
-                        {post.isPinned && (
-                          <span className="rounded-full border border-amber-300/30 bg-amber-400/10 px-3 py-1 text-xs text-amber-700 dark:text-amber-200">
-                            Pinned
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-2 text-sm text-copy-50">
-                        {formatDate(post.createdAt)}
-                      </p>
-                    </div>
-
-                    <div className="rounded-2xl border border-edge/10 bg-inset/20 px-4 py-3 text-center">
-                      <p className="text-xs uppercase tracking-[0.24em] text-copy-45">
-                        Comments
-                      </p>
-                      <p className="mt-2 text-2xl font-semibold">
-                        {post.commentCount}
-                      </p>
-                    </div>
-                  </div>
-
-                  <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-copy-75">
-                    {post.body}
-                  </p>
-                </PageCard>
-              ))
-            )}
-          </div>
         </>
       )}
     </CreatorPageShell>

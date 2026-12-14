@@ -416,41 +416,55 @@ export default function BrandQRBatchesPage() {
           ) : null}
           {actionError && !editForm && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{actionError}</p>}
           <PageCard>
-            <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="mb-4 space-y-3">
               <p ref={batchesHeading} tabIndex={-1} className="text-sm text-copy-60 outline-none">
                 Archiving only hides a batch from this list. Its printed QR links, scans, rewards and exports keep working.
               </p>
-              <label className="flex items-center gap-3 text-sm text-copy-70">
-                <span>Show</span>
-                <select
-                  value={archivedView}
-                  onChange={(event) => {
-                    setUrlFilters({ archived: event.target.value, batchId: "", batchName: "", created: "", page: "1", batchPage: "1" });
-                  }}
-                  className="h-10 min-w-[180px] rounded-xl border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-                >
-                  {(Object.keys(ARCHIVED_VIEW_LABELS) as ArchivedView[]).map((view) => (
-                    <option key={view} value={view}>
-                      {ARCHIVED_VIEW_LABELS[view]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-              <label className="flex items-center gap-3 text-sm text-copy-70">
-                <span>Find batch</span>
-                <Input
-                  type="search"
-                  value={batchSearch}
-                  onChange={(event) => {
-                    setBatchSearch(event.target.value);
-                    setUrlFilters({ batchPage: "1" });
-                  }}
-                  placeholder="Batch name"
-                  className="h-10 w-[240px] rounded-xl border-edge/10 bg-inset/20 text-ink"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex flex-col gap-1.5 text-sm text-copy-70 sm:flex-row sm:items-center sm:gap-2.5">
+                  <span className="shrink-0">Show</span>
+                  <div className="relative w-full sm:w-auto">
+                    <select
+                      value={archivedView}
+                      onChange={(event) => {
+                        setUrlFilters({ archived: event.target.value, batchId: "", batchName: "", created: "", page: "1", batchPage: "1" });
+                      }}
+                      className="block h-9 w-full min-w-[180px] appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    >
+                      {(Object.keys(ARCHIVED_VIEW_LABELS) as ArchivedView[]).map((view) => (
+                        <option key={view} value={view}>
+                          {ARCHIVED_VIEW_LABELS[view]}
+                        </option>
+                      ))}
+                    </select>
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55"
+                    >
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </div>
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm text-copy-70 sm:flex-row sm:items-center sm:gap-2.5">
+                  <span className="shrink-0">Find batch</span>
+                  <Input
+                    type="search"
+                    value={batchSearch}
+                    onChange={(event) => {
+                      setBatchSearch(event.target.value);
+                      setUrlFilters({ batchPage: "1" });
+                    }}
+                    placeholder="Batch name"
+                    className="h-9 w-full rounded-lg border-edge/15 bg-inset/20 text-ink sm:w-[240px]"
+                  />
+                </label>
+              </div>
             </div>
             <div className="overflow-x-auto" aria-busy={refreshing}>
               <table className="w-full min-w-[720px] text-left text-sm">
@@ -464,10 +478,13 @@ export default function BrandQRBatchesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-edge/10">
-                  {data.batches.map((batch) => (
+                  {data.batches.map((batch) => {
+                    const isSelected = batchFilter?.id === batch.id;
+                    return (
                     <tr
                       key={batch.id}
-                      className="cursor-pointer transition hover:bg-white/[0.03]"
+                      aria-current={isSelected ? "true" : undefined}
+                      className={`cursor-pointer transition hover:bg-glass-5 ${isSelected ? "bg-glass-5" : ""}`}
                       onClick={() => {
                         setUrlFilters({ batchId: batch.id, batchName: batch.name, page: "1", created: "" });
                       }}
@@ -563,6 +580,11 @@ export default function BrandQRBatchesPage() {
                               >
                                 {deletingBatchId === batch.id ? "Deleting..." : "Delete batch"}
                               </DropdownMenuItem>
+                              {!batch.canDelete ? (
+                                <p className="px-2 pb-2 text-xs text-copy-65">
+                                  Codes in this batch have already been used or distributed, so the batch cannot be deleted. Archive this batch to hide it from the list; its printed links keep working.
+                                </p>
+                              ) : null}
                             </DropdownMenuContent>
                           </DropdownMenu>
                           {/* The dialogs render in a portal but React still bubbles their clicks (including the
@@ -606,10 +628,11 @@ export default function BrandQRBatchesPage() {
                           />
                           </span>
                         </div>
-                        {!batch.canDelete && <p id={`batch-delete-reason-${batch.id}`} className="mt-1 text-xs text-copy-65">Cannot delete — QR codes have already been used or distributed. Archive this batch to hide it from the list; its printed links keep working.</p>}
+                        {!batch.canDelete && <p id={`batch-delete-reason-${batch.id}`} className="mt-1 text-xs text-copy-65">Delete unavailable: codes already used</p>}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
 
@@ -826,39 +849,43 @@ export default function BrandQRBatchesPage() {
               </div>
 
               <div className="space-y-2">
-                <label className="text-sm text-copy-80">QR Code</label>
+                <label htmlFor="qr-edit-code" className="text-sm text-copy-80">QR Code</label>
                 <Input
+                  id="qr-edit-code"
                   value={editForm.code}
-                  disabled
+                  readOnly
                   className="border-edge/10 bg-inset/20 text-ink"
                 />
               </div>
 
-              <div className="space-y-2">
-                <label className="text-sm text-copy-80">Status</label>
-                <Input value={editForm.status} disabled className="border-edge/10 bg-inset/20 text-ink" />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <label htmlFor="qr-edit-status" className="text-sm text-copy-80">Status</label>
+                  <Input id="qr-edit-status" value={editForm.status} readOnly className="border-edge/10 bg-inset/20 text-ink" />
+                </div>
+
+                <div className="space-y-2">
+                  <label htmlFor="qr-edit-used-by" className="text-sm text-copy-80">Used By</label>
+                  <Input
+                    id="qr-edit-used-by"
+                    value={editForm.usedBy || "Not applicable"}
+                    readOnly
+                    className="border-edge/10 bg-inset/20 text-ink"
+                  />
+                </div>
+
+                <div className="space-y-2 sm:col-span-2">
+                  <label htmlFor="qr-edit-used-at" className="text-sm text-copy-80">Used At</label>
+                  <Input
+                    id="qr-edit-used-at"
+                    value={editForm.usedAt ? formatDateTime(editForm.usedAt) : "—"}
+                    readOnly
+                    className="border-edge/10 bg-inset/20 text-ink"
+                  />
+                </div>
               </div>
 
               <div className="space-y-2">
-                <label className="text-sm text-copy-80">Used By</label>
-                <Input
-                  value={editForm.usedBy || "Not applicable"}
-                  disabled
-                  className="border-edge/10 bg-inset/20 text-ink"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm text-copy-80">Used At</label>
-                <Input
-                  value={editForm.usedAt ? formatDateTime(editForm.usedAt) : "—"}
-                  disabled
-                  className="border-edge/10 bg-inset/20 text-ink"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm text-copy-80">Campaign</label>
                 <SearchableOptionSelect
                   label="Campaign"
                   type="campaigns"

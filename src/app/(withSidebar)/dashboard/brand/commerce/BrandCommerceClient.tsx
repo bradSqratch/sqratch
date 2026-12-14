@@ -2,7 +2,7 @@
 
 import { useBrandFetch, useBrandRawFetch } from "@/components/brand/brand-fetch";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { BrandPageShell } from "@/components/brand/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
@@ -69,6 +69,13 @@ const STATE_STYLES: Record<string, { label: string; className: string; hint: str
   PENDING: { label: "Pending", className: "border-edge/20 bg-glass-10 text-copy-70", hint: "Setup has not finished." },
 };
 
+/**
+ * Lets the connections list tell the Store page whether it is showing the
+ * connection facts (provider, status, last sync, account), so the page does not
+ * repeat them in separate tiles.
+ */
+const ConnectionsListShownContext = createContext<(shown: boolean) => void>(() => {});
+
 function ConnectionsOverview({
   reloadKey,
   renderCommerce7Controls,
@@ -97,6 +104,13 @@ function ConnectionsOverview({
   useEffect(() => {
     void load();
   }, [load, reloadKey]);
+
+  const reportListShown = useContext(ConnectionsListShownContext);
+  const listShown = !error && !!data && data.connections.length > 0;
+  useEffect(() => {
+    reportListShown(listShown);
+    return () => reportListShown(false);
+  }, [listShown, reportListShown]);
 
   if (loading && !data) return <p className="text-sm text-copy-65">Loading connections...</p>;
   if (error) {
@@ -311,6 +325,7 @@ function Commerce7StoreSettingsCard({
         onClick={() => void handleSync()}
         disabled={disabled || syncing}
         variant="outline"
+        aria-label={`Sync settings from Commerce7: ${connection.displayName}`}
         className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
       >
         {syncing ? "Syncing..." : "Sync settings from Commerce7"}
@@ -602,6 +617,7 @@ function Commerce7ConnectionLifecycleControl({
             <Button
               disabled={busy}
               variant="outline"
+              aria-label={`Disconnect Commerce7: ${connection.displayName}`}
               className="rounded-full border-red-400/30 bg-transparent text-red-700 dark:text-red-200 hover:bg-red-400/10"
             >
               {busy ? "Disconnecting..." : "Disconnect Commerce7"}
@@ -623,6 +639,7 @@ function Commerce7ConnectionLifecycleControl({
         <Button
           onClick={() => void handleReconnect()}
           disabled={busy}
+          aria-label={`Reconnect ${connection.displayName}`}
           className="rounded-full border border-edge bg-primary text-primary-foreground hover:bg-primary/90"
         >
           {busy ? "Reconnecting..." : "Reconnect"}
@@ -666,6 +683,8 @@ export function BrandCommerceClient() {
   const [diagnosticsRefreshKey, setDiagnosticsRefreshKey] = useState(0);
   // Bumped after a settings sync so the connection list re-reads the synced store settings.
   const [connectionsReloadKey, setConnectionsReloadKey] = useState(0);
+  // True once the connections list below is showing the connection facts.
+  const [connectionsListShown, setConnectionsListShown] = useState(false);
 
   const bumpDiagnosticsRefresh = useCallback((event: DiagnosticsRefreshEvent) => {
     setDiagnosticsRefreshKey((key) => nextDiagnosticsRefreshKey(key, event));
@@ -735,39 +754,45 @@ export function BrandCommerceClient() {
           <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
         ) : (
           <div className="space-y-5">
-            <ConnectionsOverview reloadKey={connectionsReloadKey} renderCommerce7Controls={renderCommerce7Controls} />
-            <div className="grid gap-4 lg:grid-cols-3">
-              <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
-                <p className="text-sm text-copy-55">Provider</p>
-                <p className="mt-2 text-lg font-semibold">
-                  {connection ? providerLabel(connection.provider) : "Not connected"}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
-                <p className="text-sm text-copy-55">Status</p>
-                <p className="mt-2 text-lg font-semibold">
-                  {connection ? statusLabel(connection.status) : "Not connected"}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
-                <p className="text-sm text-copy-55">Last completed catalog sync</p>
-                <p className="mt-2 text-sm text-copy-80">
-                  {formatDateTime(connection?.lastCompletedSyncAt ?? null)}
-                </p>
-                {connection ? (
-                  <p className="mt-1 text-xs text-copy-55">Last attempt: {describeAttempt(connection.lastSyncAttempt)}</p>
-                ) : null}
-              </div>
-            </div>
+            <ConnectionsListShownContext.Provider value={setConnectionsListShown}>
+              <ConnectionsOverview reloadKey={connectionsReloadKey} renderCommerce7Controls={renderCommerce7Controls} />
+            </ConnectionsListShownContext.Provider>
+            {connectionsListShown ? null : (
+              <>
+                <div className="grid gap-4 lg:grid-cols-3">
+                  <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
+                    <p className="text-sm text-copy-55">Provider</p>
+                    <p className="mt-2 text-lg font-semibold">
+                      {connection ? providerLabel(connection.provider) : "Not connected"}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
+                    <p className="text-sm text-copy-55">Status</p>
+                    <p className="mt-2 text-lg font-semibold">
+                      {connection ? statusLabel(connection.status) : "Not connected"}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
+                    <p className="text-sm text-copy-55">Last completed catalog sync</p>
+                    <p className="mt-2 text-sm text-copy-80">
+                      {formatDateTime(connection?.lastCompletedSyncAt ?? null)}
+                    </p>
+                    {connection ? (
+                      <p className="mt-1 text-xs text-copy-55">Last attempt: {describeAttempt(connection.lastSyncAttempt)}</p>
+                    ) : null}
+                  </div>
+                </div>
 
-            <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
-              <p className="text-sm text-copy-55">Connected account</p>
-              <p className="mt-2 text-sm text-copy-80">
-                {connection
-                  ? `${connection.displayName} (${connection.externalAccountId})`
-                  : "No store connected yet."}
-              </p>
-            </div>
+                <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
+                  <p className="text-sm text-copy-55">Connected account</p>
+                  <p className="mt-2 text-sm text-copy-80">
+                    {connection
+                      ? `${connection.displayName} (${connection.externalAccountId})`
+                      : "No store connected yet."}
+                  </p>
+                </div>
+              </>
+            )}
 
             {connection ? <OrderIngestionHealthCard key={connection.connectionId} provider={connection.provider} /> : null}
 
@@ -808,7 +833,9 @@ export function BrandCommerceClient() {
                       : "rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
                   }
                 >
-                  <a href="/dashboard/brand/shopify">Manage Shopify connection</a>
+                  <a href="/dashboard/brand/shopify" aria-label={`Manage Shopify connection: ${connection.displayName}`}>
+                    Manage Shopify connection
+                  </a>
                 </Button>
               ) : null}
             </div>

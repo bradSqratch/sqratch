@@ -1,7 +1,12 @@
 "use client";
 
 import { buildUrlFilterQuery } from "@/hooks/use-url-filters";
-import { describeOrderRowDates, sanitizeOrderListReturnQuery } from "@/lib/commerce/order-list-view";
+import {
+  describeOrderRowDates,
+  listActiveSecondaryFilters,
+  sanitizeOrderListReturnQuery,
+  summarizeActiveFilters,
+} from "@/lib/commerce/order-list-view";
 import {
   ORDER_ATTRIBUTION_LABELS,
   classifyOrderAttribution,
@@ -1023,6 +1028,8 @@ function OrderExplorer({
   // when `applied` changes, never on an unrelated keystroke.
   const [draft, setDraft] = useState<OrderExplorerFilters>(EMPTY_FILTERS);
   const [applied, setApplied] = useState<OrderExplorerFilters>(EMPTY_FILTERS);
+  // Secondary filters sit in a collapsible panel; it opens by default when one is active from the URL.
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const [rows, setRows] = useState<OrderListRow[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasNextPage, setHasNextPage] = useState(false);
@@ -1105,6 +1112,7 @@ function OrderExplorer({
     if (Object.keys(seeded).length === 0) return;
     setDraft((current) => ({ ...current, ...seeded }));
     setApplied((current) => ({ ...current, ...seeded }));
+    if (listActiveSecondaryFilters(seeded).length > 0) setMoreFiltersOpen(true);
   }, []);
 
   // Keeps the applied filters in the URL so a refresh or shared link shows the same
@@ -1184,6 +1192,12 @@ function OrderExplorer({
   // The sort is a view choice, not a filter, so it never turns "Reset" on by itself.
   const { sort: appliedSort, ...appliedFilters } = applied;
   const filtersAreActive = Object.values(appliedFilters).some((value) => value !== "");
+  // Store names per connection, shown on each row only when there is more than one store to tell apart.
+  const storeNames = new Map<string, string>(
+    connections.length > 1
+      ? connections.map((c) => [c.connectionId, c.displayName || c.externalAccountId] as [string, string])
+      : [],
+  );
   // The view a row's detail page returns to. Order numbers never travel; see the sanitizer.
   const returnQuery = sanitizeOrderListReturnQuery(
     buildUrlFilterQuery(
@@ -1205,7 +1219,7 @@ function OrderExplorer({
   return (
     <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-base font-semibold text-ink">Orders</p>
+        <h2 className="text-base font-semibold text-ink">Orders</h2>
         <p className="text-xs text-copy-50">
           {appliedSort === "received"
             ? "Newest first, by when SQRATCH received the order"
@@ -1237,73 +1251,6 @@ function OrderExplorer({
         ) : null}
 
         <label className="block space-y-1.5">
-          <span className="block text-xs font-medium text-copy-70">Order number</span>
-          <Input
-            value={draft.orderNumber}
-            onChange={(e) => setDraft((d) => ({ ...d, orderNumber: e.target.value }))}
-            // Bounded here as well as server-side; the server is authoritative.
-            maxLength={MAX_ORDER_NUMBER_SEARCH_LENGTH}
-            placeholder="e.g. 1002"
-            className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
-          />
-        </label>
-
-        <label className="block space-y-1.5">
-          <span className="block text-xs font-medium text-copy-70">Payment status</span>
-          <div className="relative">
-            <select
-              value={draft.financialStatus}
-              onChange={(e) => setDraft((d) => ({ ...d, financialStatus: e.target.value }))}
-              className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            >
-              <option value="">Any payment status</option>
-              {FINANCIAL_STATUS_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
-          </div>
-        </label>
-
-        <label className="block space-y-1.5">
-          <span className="block text-xs font-medium text-copy-70">Fulfillment status</span>
-          <div className="relative">
-            <select
-              value={draft.fulfillmentStatus}
-              onChange={(e) => setDraft((d) => ({ ...d, fulfillmentStatus: e.target.value }))}
-              className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            >
-              <option value="">Any fulfillment status</option>
-              {FULFILLMENT_STATUS_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
-          </div>
-        </label>
-
-        <label className="block space-y-1.5">
-          <span className="block text-xs font-medium text-copy-70">Attribution</span>
-          <div className="relative">
-            <select
-              value={draft.attributed}
-              onChange={(e) => setDraft((d) => ({ ...d, attributed: e.target.value }))}
-              className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            >
-              <option value="">All orders</option>
-              <option value="attributed">Attributed</option>
-              <option value="unattributed">Unattributed</option>
-              <option value="unavailable">Attribution unavailable</option>
-            </select>
-            <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
-          </div>
-        </label>
-
-        <label className="block space-y-1.5">
           <span className="block text-xs font-medium text-copy-70">Order date from</span>
           <input
             type="datetime-local"
@@ -1324,21 +1271,6 @@ function OrderExplorer({
         </label>
 
         <label className="block space-y-1.5">
-          <span className="block text-xs font-medium text-copy-70">Sort by</span>
-          <div className="relative">
-            <select
-              value={draft.sort}
-              onChange={(e) => setDraft((d) => ({ ...d, sort: e.target.value }))}
-              className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            >
-              <option value="">Store order date</option>
-              <option value="received">Received by SQRATCH</option>
-            </select>
-            <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
-          </div>
-        </label>
-
-        <label className="block space-y-1.5">
           <span className="block text-xs font-medium text-copy-70">Order date basis</span>
           <div className="relative">
             <select
@@ -1353,6 +1285,105 @@ function OrderExplorer({
           </div>
         </label>
       </div>
+
+      {/* Secondary filters live in a collapsible panel. The fields stay mounted while it is closed, so
+          collapsing never resets the draft or applied filters, the URL sync or the cursor stack. */}
+      <details
+        open={moreFiltersOpen}
+        onToggle={(e) => setMoreFiltersOpen(e.currentTarget.open)}
+        className="group mt-3.5 rounded-lg border border-edge/10 bg-inset/10"
+      >
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm text-copy-80 outline-none hover:bg-glass-5 focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+          <span className="min-w-0 break-words">
+            {summarizeActiveFilters(applied)}
+            {JSON.stringify(draft) !== JSON.stringify(applied) ? " (unapplied changes)" : ""}
+          </span>
+          <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-copy-55 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="grid items-start gap-3.5 border-t border-edge/10 p-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Order number</span>
+            <Input
+              value={draft.orderNumber}
+              onChange={(e) => setDraft((d) => ({ ...d, orderNumber: e.target.value }))}
+              // Bounded here as well as server-side; the server is authoritative.
+              maxLength={MAX_ORDER_NUMBER_SEARCH_LENGTH}
+              placeholder="e.g. 1002"
+              className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
+            />
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Payment status</span>
+            <div className="relative">
+              <select
+                value={draft.financialStatus}
+                onChange={(e) => setDraft((d) => ({ ...d, financialStatus: e.target.value }))}
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">Any payment status</option>
+                {FINANCIAL_STATUS_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Fulfillment status</span>
+            <div className="relative">
+              <select
+                value={draft.fulfillmentStatus}
+                onChange={(e) => setDraft((d) => ({ ...d, fulfillmentStatus: e.target.value }))}
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">Any fulfillment status</option>
+                {FULFILLMENT_STATUS_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Attribution</span>
+            <div className="relative">
+              <select
+                value={draft.attributed}
+                onChange={(e) => setDraft((d) => ({ ...d, attributed: e.target.value }))}
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">All orders</option>
+                <option value="attributed">Attributed</option>
+                <option value="unattributed">Unattributed</option>
+                <option value="unavailable">Attribution unavailable</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Sort by</span>
+            <div className="relative">
+              <select
+                value={draft.sort}
+                onChange={(e) => setDraft((d) => ({ ...d, sort: e.target.value }))}
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">Store order date</option>
+                <option value="received">Received by SQRATCH</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
+          </label>
+        </div>
+      </details>
 
       <div className="mt-4 flex flex-col gap-3 border-t border-edge/10 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
@@ -1409,7 +1440,13 @@ function OrderExplorer({
         ) : (
           <div className="space-y-2">
             {rows.map((row) => (
-              <OrderExplorerRow key={row.id} row={row} sort={applied.sort} listQuery={returnQuery} />
+              <OrderExplorerRow
+                key={row.id}
+                row={row}
+                sort={applied.sort}
+                listQuery={returnQuery}
+                storeName={storeNames.get(row.connectionId) ?? null}
+              />
             ))}
           </div>
         )}
@@ -1460,11 +1497,14 @@ function OrderExplorerRow({
   row,
   sort,
   listQuery,
+  storeName,
 }: {
   row: OrderListRow;
   sort: string;
   /** Sanitized list filters, carried to the detail page so Back returns to the same view. */
   listQuery: string;
+  /** The connection's display name, when more than one store is connected. */
+  storeName: string | null;
 }) {
   const dates = describeOrderRowDates(row, sort);
   const refunded = row.totalRefundedMinor;
@@ -1479,6 +1519,7 @@ function OrderExplorerRow({
         <p className="truncate text-sm text-copy-80">
           {row.orderNumber ?? `#${row.id.slice(0, 8)}`}
           <span className="text-copy-45"> &middot; {PROVIDER_LABELS[row.provider] ?? row.provider}</span>
+          {storeName ? <span className="text-copy-45"> &middot; {storeName}</span> : null}
         </p>
         <p className="mt-1 text-xs text-copy-45">
           {dates.primary.label} {formatDateTime(dates.primary.value)}

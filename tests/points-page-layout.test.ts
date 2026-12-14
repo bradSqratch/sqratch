@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 const page = readFileSync("src/app/(withSidebar)/dashboard/points/page.tsx", "utf8");
 const shopify = readFileSync("src/components/rewards/shopify-rewards-client.tsx", "utf8");
 const commerce7 = readFileSync("src/components/rewards/commerce7-rewards-client.tsx", "utf8");
+const rewardsToClaim = readFileSync("src/components/rewards/rewards-to-claim.tsx", "utf8");
 
 describe("points page", () => {
   test("the balance appears once, as the hero, with how to earn more", () => {
@@ -26,7 +27,8 @@ describe("points page", () => {
   test("provider reward sections no longer repeat the balance", () => {
     assert.doesNotMatch(shopify, /Current points/);
     assert.match(shopify, /Shopify store rewards/);
-    assert.match(page, /<Commerce7RewardsClient[^>]*showPoints=\{false\}/);
+    assert.match(page, /<RewardsToClaim userKey=\{session\.user\.id\} \/>/);
+    assert.match(rewardsToClaim, /<Commerce7RewardsClient[^>]*showPoints=\{false\}/);
     assert.match(commerce7, /showPoints = true/);
   });
 });

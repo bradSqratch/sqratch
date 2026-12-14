@@ -139,8 +139,14 @@ export function OrderDetailClient({ orderId }: { orderId: string }) {
   const attribution = order ? classifyOrderAttribution(order) : "unattributed";
 
   return (
-    <BrandPageShell title="Order detail" description="Financial summary, line items, and attribution for one order.">
+    <BrandPageShell
+      title={order ? `Order ${order.orderNumber ?? `#${order.id.slice(0, 8)}`}` : "Order detail"}
+      description="Financial summary, line items, and attribution for one order."
+    >
       <PageCard>
+        <Button asChild variant="outline" className="mb-4 rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10">
+          <Link href={backHref}>Back to order operations</Link>
+        </Button>
         {loading ? (
           <p className="text-sm text-copy-65">Loading order...</p>
         ) : notFound ? (
@@ -153,10 +159,7 @@ export function OrderDetailClient({ orderId }: { orderId: string }) {
           <div className="space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <p className="text-2xl font-semibold text-copy-90">
-                  Order {order.orderNumber ?? `#${order.id.slice(0, 8)}`}
-                </p>
-                <p className="mt-1 text-sm text-copy-55">
+                <p className="text-sm text-copy-60">
                   {PROVIDER_LABELS[order.provider]} — {order.connectionDisplayName} (
                   {order.connectionExternalAccountId})
                 </p>
@@ -286,9 +289,6 @@ export function OrderDetailClient({ orderId }: { orderId: string }) {
               )}
             </div>
 
-            <Button asChild variant="outline" className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10">
-              <Link href={backHref}>Back to order operations</Link>
-            </Button>
           </div>
         )}
       </PageCard>

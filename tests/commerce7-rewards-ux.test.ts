@@ -243,13 +243,13 @@ test("locked: the card still renders with the unlock message and no points, offe
   assert.match(copy, /Commerce7 rewards/); assert.match(copy, /You have not unlocked this campaign yet\. Scan and unlock this campaign to view its rewards\./);
   assert.ok(!nodes(tree).some((node) => node.type === "Button"), "no Claim, Log in or other button"); assert.doesNotMatch(copy, /spendable points|claims remaining|Claim for/i);
 });
-test("ready: the existing experience is unchanged, with or without the explicit marker; an empty ready state renders nothing", async () => {
+test("ready: the existing experience is unchanged, with or without the explicit marker; an empty ready state renders nothing when the page owns the message", async () => {
   for (const marker of [{ viewerState: "READY" }, {}]) {
     const app = await mounted({ experienceSlug: "wine" }, { ...marker, offers: [offer], claims: [], points: 500 });
     const tree = app.render(); assert.match(text(tree), /500\s+spendable points/); assert.match(text(tree), /25\s+claims remaining/); assert.ok(button(tree, "Claim for"));
     assert.ok(!nodes(tree).some((node) => node.type === "Button" && text(node).trim() === "Log in"));
   }
-  const empty = await mounted({ experienceSlug: "wine" }, { viewerState: "READY", offers: [], claims: [], points: 0 }); assert.equal(empty.render(), null);
+  const empty = await mounted({ experienceSlug: "wine", hideEmptyState: true }, { viewerState: "READY", offers: [], claims: [], points: 0 }); assert.equal(empty.render(), null);
 });
 test("a late response from another Experience/campaign can never render its state in the current context", async () => {
   const app = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { experienceSlug: "old", campaignId: "old-campaign" }); app.render(); app.flush();
@@ -784,7 +784,23 @@ test("a failed rewards load shows an error with one in-flight Retry, and an empt
 
   const empty = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { experienceSlug: "none" }); empty.render(); empty.flush();
   empty.requests[0].resolve({ offers: [], claims: [], points: 0 }); await settle();
-  assert.equal(text(empty.render()), "", "no rewards is an empty state, not an error");
+  assert.match(text(empty.render()), /^No Commerce7 rewards are available right now\.$/, "no rewards is a short empty line, not an error");
+  assert.ok(!nodes(empty.render()).some((node) => node.props.role === "alert"));
+  const owned = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { experienceSlug: "none", hideEmptyState: true }); owned.render(); owned.flush();
+  owned.requests[0].resolve({ offers: [], claims: [], points: 0 }); await settle();
+  assert.equal(text(owned.render()), "", "the page can own the empty message");
+});
+
+test("onResolved reports the count after a load and whether the load failed", async () => {
+  const calls: [number, boolean][] = [];
+  const onResolved = (count: number, hadError: boolean) => { calls.push([count, hadError]); };
+  const ok = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { onResolved }); ok.render(); ok.flush();
+  assert.deepEqual(calls, [], "nothing is reported while loading");
+  ok.requests[0].resolve({ offers: [], claims: [], points: 0 }); await settle(); ok.render(); ok.flush();
+  assert.deepEqual(calls, [[0, false]]);
+  const failed = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { onResolved }); failed.render(); failed.flush();
+  failed.requests[0].reject(new Error("down")); await settle(); failed.render(); failed.flush();
+  assert.deepEqual(calls.at(-1), [0, true]);
 });
 
 test("a failed retry keeps the error visible and a later retry can succeed", async () => {

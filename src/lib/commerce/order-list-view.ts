@@ -59,3 +59,59 @@ export function sanitizeOrderListReturnQuery(search: string): string {
   }
   return out.toString();
 }
+
+/** The secondary (non-store, non-date) Orders filters, as the explorer holds them. All optional. */
+export type OrderSecondaryFilters = {
+  orderNumber?: string;
+  financialStatus?: string;
+  fulfillmentStatus?: string;
+  attributed?: string;
+  sort?: string;
+};
+
+const SUMMARY_FINANCIAL_LABELS: Readonly<Record<string, string>> = {
+  PENDING: "Pending",
+  AUTHORIZED: "Authorized",
+  PARTIALLY_PAID: "Partially paid",
+  PAID: "Paid",
+  PARTIALLY_REFUNDED: "Partially refunded",
+  REFUNDED: "Refunded",
+  VOIDED: "Voided",
+};
+const SUMMARY_FULFILLMENT_LABELS: Readonly<Record<string, string>> = {
+  UNFULFILLED: "Unfulfilled",
+  PARTIALLY_FULFILLED: "Partially fulfilled",
+  FULFILLED: "Fulfilled",
+  RESTOCKED: "Restocked",
+};
+const SUMMARY_ATTRIBUTION_LABELS: Readonly<Record<string, string>> = {
+  attributed: "Attributed",
+  unattributed: "Unattributed",
+  unavailable: "Unavailable",
+};
+const SUMMARY_SORT_LABELS: Readonly<Record<string, string>> = { received: "Received by SQRATCH" };
+
+/**
+ * The secondary filters that are currently set, as short "Name: Value" parts (empty when none).
+ * Used for the collapsed "More filters" summary so a collapsed panel never hides an active filter.
+ */
+export function listActiveSecondaryFilters(filters: OrderSecondaryFilters): string[] {
+  const parts: string[] = [];
+  const attributed = filters.attributed?.trim();
+  if (attributed) parts.push(`Attribution: ${SUMMARY_ATTRIBUTION_LABELS[attributed] ?? attributed}`);
+  const financial = filters.financialStatus?.trim();
+  if (financial) parts.push(`Status: ${SUMMARY_FINANCIAL_LABELS[financial] ?? financial}`);
+  const fulfillment = filters.fulfillmentStatus?.trim();
+  if (fulfillment) parts.push(`Fulfillment: ${SUMMARY_FULFILLMENT_LABELS[fulfillment] ?? fulfillment}`);
+  const orderNumber = filters.orderNumber?.trim();
+  if (orderNumber) parts.push(`Order: ${orderNumber}`);
+  const sort = filters.sort?.trim();
+  if (sort) parts.push(`Sort: ${SUMMARY_SORT_LABELS[sort] ?? sort}`);
+  return parts;
+}
+
+/** "More filters" when none is set, otherwise "More filters · Attribution: Unavailable, Status: Paid". */
+export function summarizeActiveFilters(filters: OrderSecondaryFilters): string {
+  const parts = listActiveSecondaryFilters(filters);
+  return parts.length === 0 ? "More filters" : `More filters · ${parts.join(", ")}`;
+}

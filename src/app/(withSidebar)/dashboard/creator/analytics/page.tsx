@@ -8,6 +8,8 @@ import { FunnelStageCounts } from "@/components/analytics/funnel-stage-counts";
 import { CreatorPageShell } from "@/components/creator/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard } from "@/components/experience/experience-shell";
+import { Button } from "@/components/ui/button";
+import { ANALYTICS_PRESETS, activePreset, presetRange } from "@/lib/commerce/brand-analytics-filters";
 import { useLatestRequest } from "@/hooks/use-latest-request";
 import {
   currenciesInTrend,
@@ -279,58 +281,86 @@ export default function CreatorAnalyticsPage() {
       description="Track experience views, lesson starts and completions, and Q&A volume across your owned experiences."
     >
       <PageCard>
-        <div className="grid gap-4 lg:grid-cols-3">
-          <label className="grid gap-1.5 text-xs text-copy-60">
-            Experience
-          <select
-            aria-label="Experience"
-            value={filters.experienceId}
-            onChange={(event) =>
-              setFilters((current) => ({
-                ...current,
-                experienceId: event.target.value,
-              }))
-            }
-            className="flex h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-          >
-            <option value="">All experiences</option>
-            {experienceOptions.map((experience) => (
-              <option key={experience.id} value={experience.id}>
-                {experience.title}
-              </option>
-            ))}
-          </select>
-          </label>
-
-          <label className="grid gap-1.5 text-xs text-copy-60">
-            From
-          <input
-            type="date"
-            value={filters.dateFrom}
-            onChange={(event) =>
-              setFilters((current) => ({
-                ...current,
-                dateFrom: event.target.value,
-              }))
-            }
-            className="flex h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-          />
-          </label>
-
-          <label className="grid gap-1.5 text-xs text-copy-60">
-            To
-          <input
-            type="date"
-            value={filters.dateTo}
-            onChange={(event) =>
-              setFilters((current) => ({
-                ...current,
-                dateTo: event.target.value,
-              }))
-            }
-            className="flex h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-          />
-          </label>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-start">
+            <label htmlFor="creator-analytics-experience" className="block space-y-1.5">
+              <span className="flex h-4 items-center text-xs font-medium text-copy-70">Experience</span>
+              <select
+                id="creator-analytics-experience"
+                value={filters.experienceId}
+                onChange={(event) =>
+                  setFilters((current) => ({
+                    ...current,
+                    experienceId: event.target.value,
+                  }))
+                }
+                className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:w-[220px]"
+              >
+                <option value="">All experiences</option>
+                {experienceOptions.map((experience) => (
+                  <option key={experience.id} value={experience.id}>
+                    {experience.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="space-y-1.5">
+              <span className="flex h-4 items-center text-xs font-medium text-copy-70">Period</span>
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Period">
+                {ANALYTICS_PRESETS.map((days) => {
+                  const selected = activePreset(filters.dateFrom, filters.dateTo, new Date()) === days;
+                  return (
+                    <Button
+                      key={days}
+                      type="button"
+                      variant={selected ? "default" : "outline"}
+                      aria-pressed={selected}
+                      onClick={() => setFilters((current) => ({ ...current, ...presetRange(days, new Date()) }))}
+                      className={
+                        selected
+                          ? "h-9 rounded-full px-4"
+                          : "h-9 rounded-full border-edge/15 bg-inset/20 px-4 text-ink hover:bg-glass-10"
+                      }
+                    >
+                      Last {days} days
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:items-start lg:gap-3">
+            <label htmlFor="creator-analytics-from" className="block space-y-1.5">
+              <span className="flex h-4 items-center text-xs font-medium text-copy-70">From</span>
+              <input
+                id="creator-analytics-from"
+                type="date"
+                value={filters.dateFrom}
+                onChange={(event) =>
+                  setFilters((current) => ({
+                    ...current,
+                    dateFrom: event.target.value,
+                  }))
+                }
+                className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:w-[164px]"
+              />
+            </label>
+            <label htmlFor="creator-analytics-to" className="block space-y-1.5">
+              <span className="flex h-4 items-center text-xs font-medium text-copy-70">To</span>
+              <input
+                id="creator-analytics-to"
+                type="date"
+                value={filters.dateTo}
+                onChange={(event) =>
+                  setFilters((current) => ({
+                    ...current,
+                    dateTo: event.target.value,
+                  }))
+                }
+                className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:w-[164px]"
+              />
+            </label>
+          </div>
         </div>
       </PageCard>
 
@@ -506,6 +536,8 @@ function CommerceClickSection({
     (peak, point) => Math.max(peak, point.clicks),
     0,
   );
+  const peakPoint = data.timeSeries.find((point) => point.clicks === peakClicks);
+  const chartedTotal = data.timeSeries.reduce((sum, point) => sum + point.clicks, 0);
 
   return (
     <>
@@ -557,22 +589,32 @@ function CommerceClickSection({
             No product clicks recorded in this range.
           </p>
         ) : (
-          <div className="mt-5 flex h-32 items-end gap-1 overflow-x-auto">
-            {data.timeSeries.map((point) => (
-              <div
-                key={point.date}
-                title={`${point.date}: ${point.clicks} clicks`}
-                className="flex min-w-[6px] flex-1 flex-col justify-end"
-              >
+          <>
+            <div className="mt-5 flex h-32 items-end gap-1 overflow-x-auto">
+              {data.timeSeries.map((point) => (
                 <div
-                  className="rounded-t bg-glass-45"
-                  style={{
-                    height: `${Math.round((point.clicks / peakClicks) * 100)}%`,
-                  }}
-                />
-              </div>
-            ))}
-          </div>
+                  key={point.date}
+                  tabIndex={0}
+                  role="img"
+                  aria-label={`${point.date}: ${point.clicks} ${point.clicks === 1 ? "click" : "clicks"}`}
+                  title={`${point.date}: ${point.clicks} clicks`}
+                  className="flex h-full min-w-[6px] flex-1 flex-col justify-end rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <div
+                    className="rounded-t bg-glass-45"
+                    style={{
+                      height: `${Math.round((point.clicks / peakClicks) * 100)}%`,
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-xs tabular-nums text-copy-70">
+              Peak: {peakClicks} {peakClicks === 1 ? "click" : "clicks"} on {peakPoint?.date}. Charted total:{" "}
+              {chartedTotal} {chartedTotal === 1 ? "click" : "clicks"} across {data.timeSeries.length}{" "}
+              {data.timeSeries.length === 1 ? "day" : "days"}.
+            </p>
+          </>
         )}
       </PageCard>
 

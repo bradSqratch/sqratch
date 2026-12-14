@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Eye, EyeOff, KeyRound } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { toast } from "sonner";
@@ -70,6 +70,7 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
@@ -103,25 +104,25 @@ export default function ProfilePage() {
         ? "Please confirm your new password."
         : null;
 
-  useEffect(() => {
-    async function load() {
-      setLoading(true);
-      setError(null);
+  const loadProfile = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
 
-      try {
-        const data = await fetchJson<UserProfile>("/api/user/profile");
-        setProfile(data);
-        setName(data.name || "");
-        setImageUrl(data.imageUrl || "");
-      } catch (loadError) {
-        setError(getErrorMessage(loadError, "Failed to load profile."));
-      } finally {
-        setLoading(false);
-      }
+    try {
+      const data = await fetchJson<UserProfile>("/api/user/profile");
+      setProfile(data);
+      setName(data.name || "");
+      setImageUrl(data.imageUrl || "");
+    } catch (loadFailure) {
+      setLoadError(getErrorMessage(loadFailure, "Failed to load profile."));
+    } finally {
+      setLoading(false);
     }
-
-    void load();
   }, []);
+
+  useEffect(() => {
+    void loadProfile();
+  }, [loadProfile]);
 
   useEffect(() => {
     return () => {
@@ -175,6 +176,9 @@ export default function ProfilePage() {
 
   async function handleSave(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!profile) {
+      return;
+    }
     setSaving(true);
     setError(null);
 
@@ -286,6 +290,20 @@ export default function ProfilePage() {
       <PageCard className="mt-6">
         {loading ? (
           <p className="text-sm text-copy-65">Loading profile...</p>
+        ) : !profile ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3">
+            <p className="min-w-0 break-words text-sm text-red-700 dark:text-red-300">
+              {loadError ?? "Failed to load profile."}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void loadProfile()}
+              className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+            >
+              Retry
+            </Button>
+          </div>
         ) : (
           <form onSubmit={handleSave} className="space-y-6">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
@@ -295,7 +313,7 @@ export default function ProfilePage() {
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={avatarPreview || imageUrl}
-                      alt={profile?.name || "Profile"}
+                      alt={profile.name || "Profile"}
                       className="h-full w-full object-cover"
                     />
                   </>
@@ -366,7 +384,7 @@ export default function ProfilePage() {
                 </Label>
                 <Input
                   id="profile-email"
-                  value={profile?.email || ""}
+                  value={profile.email}
                   disabled
                   className="border-edge/10 bg-inset/20 text-copy-60"
                 />
@@ -381,7 +399,7 @@ export default function ProfilePage() {
 
             <Button
               type="submit"
-              disabled={saving}
+              disabled={saving || !profile}
               className="rounded-full border border-edge bg-primary text-primary-foreground"
             >
               {saving ? "Saving..." : "Save profile"}

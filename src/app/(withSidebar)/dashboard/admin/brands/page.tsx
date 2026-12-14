@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AdminPageShell } from "@/components/admin/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard } from "@/components/experience/experience-shell";
+import { filterBrands } from "@/lib/admin-brand-search";
 
 type BrandListItem = {
   id: string;
@@ -53,6 +54,8 @@ export default function AdminBrandsPage() {
   const [brands, setBrands] = useState<BrandListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const visibleBrands = filterBrands(brands, query);
 
   useEffect(() => {
     async function load() {
@@ -91,12 +94,39 @@ export default function AdminBrandsPage() {
         </PageCard>
       ) : (
         <div className="space-y-5">
-          {brands.map((brand) => (
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <label
+              htmlFor="admin-brand-search"
+              className="flex w-full flex-col gap-1 text-xs text-copy-60 sm:max-w-sm"
+            >
+              Search brands
+              <input
+                id="admin-brand-search"
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Name, slug or store"
+                autoComplete="off"
+                className="h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none placeholder:text-copy-45 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              />
+            </label>
+            <p role="status" className="text-xs text-copy-60 tabular-nums">
+              {`Showing ${visibleBrands.length} of ${brands.length} ${brands.length === 1 ? "brand" : "brands"}`}
+            </p>
+          </div>
+
+          {visibleBrands.length === 0 ? (
+            <PageCard>
+              <p className="text-sm text-copy-65">{`No brands match "${query.trim()}".`}</p>
+            </PageCard>
+          ) : null}
+
+          {visibleBrands.map((brand) => (
             <PageCard key={brand.id}>
               <div className="flex flex-col gap-6 xl:flex-row xl:items-start xl:justify-between">
-                <div className="space-y-3">
+                <div className="min-w-0 space-y-3">
                   <div className="flex flex-wrap items-center gap-3">
-                    <h2 className="text-2xl font-semibold">{brand.name}</h2>
+                    <h2 className="min-w-0 break-words text-2xl font-semibold">{brand.name}</h2>
                     <span className="rounded-full border border-edge/10 px-3 py-1 text-xs text-copy-65">
                       {brand.isActive ? "Active" : "Inactive"}
                     </span>
@@ -116,20 +146,20 @@ export default function AdminBrandsPage() {
                       </span>
                     ))}
                   </div>
-                  <p className="text-sm text-copy-55">/{brand.slug}</p>
+                  <p className="min-w-0 break-words text-sm text-copy-55">/{brand.slug}</p>
                   {brand.bio && (
                     <p className="max-w-3xl text-sm leading-6 text-copy-70">
                       {brand.bio}
                     </p>
                   )}
-                  <div className="space-y-1 text-sm text-copy-55">
-                    {brand.websiteUrl && <p>Website: {brand.websiteUrl}</p>}
+                  <div className="min-w-0 space-y-1 text-sm text-copy-55">
+                    {brand.websiteUrl && (
+                      <p className="min-w-0 break-words">Website: {brand.websiteUrl}</p>
+                    )}
                     {(brand.connections ?? []).map((connection) => (
-                      <p key={connection.id}>
-                        {connection.provider === "COMMERCE7"
-                          ? "Commerce7"
-                          : "Shopify"}
-                        : {connection.externalAccountLabel}
+                      <p key={connection.id} className="min-w-0 break-words">
+                        {connection.provider === "COMMERCE7" ? "Commerce7" : "Shopify"}:{" "}
+                        {connection.externalAccountLabel}
                       </p>
                     ))}
                     {brand.connectionsComplete === false && (
@@ -157,10 +187,10 @@ export default function AdminBrandsPage() {
                             key={member.id}
                             className="rounded-2xl border border-edge/10 px-4 py-3"
                           >
-                            <p className="text-sm font-medium">
+                            <p className="break-words text-sm font-medium">
                               {member.user.name || member.user.email}
                             </p>
-                            <p className="mt-1 text-xs text-copy-55">
+                            <p className="mt-1 break-all text-xs text-copy-55">
                               {member.user.email}
                             </p>
                             <p className="mt-2 text-xs text-copy-55">
@@ -186,10 +216,10 @@ export default function AdminBrandsPage() {
                             key={campaign.id}
                             className="rounded-2xl border border-edge/10 px-4 py-3"
                           >
-                            <p className="text-sm font-medium">
+                            <p className="break-words text-sm font-medium">
                               {campaign.name}
                             </p>
-                            <p className="mt-1 text-xs text-copy-55">
+                            <p className="mt-1 break-words text-xs text-copy-55">
                               /{campaign.slug}
                             </p>
                             <p className="mt-2 text-xs text-copy-55">

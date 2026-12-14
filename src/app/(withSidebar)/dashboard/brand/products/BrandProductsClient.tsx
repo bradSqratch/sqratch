@@ -916,6 +916,26 @@ export function BrandProductsClient() {
         <p className="mt-2.5 text-xs text-copy-55">
           Unavailable products are draft, archived or removed in your store.
         </p>
+        <dl className="mt-3 grid gap-x-6 gap-y-2 border-t border-edge/10 pt-3 text-xs leading-5 text-copy-65 sm:grid-cols-2">
+          <div>
+            <dt className="font-medium text-copy-80">Shop visibility</dt>
+            <dd>
+              Shows this product in the public SQRATCH campaign storefront when the campaign
+              uses the brand catalog.
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium text-copy-80">Campaign eligibility</dt>
+            <dd>
+              Makes the product available to campaigns. Choose which eligible products a campaign
+              features from that campaign&apos;s{" "}
+              <a href="/dashboard/brand/campaigns" className="underline">
+                Products page
+              </a>
+              .
+            </dd>
+          </div>
+        </dl>
       </div>
 
       {listError ? (
@@ -1043,31 +1063,21 @@ export function BrandProductsClient() {
                             checked={product.selection.isVisibleInShop}
                             disabled={togglingId === product.id}
                             onCheckedChange={() => void toggleVisibility(product)}
+                            aria-label={`Visible in SQRATCH Shop: ${product.title}`}
                             className="border-edge/30 data-[state=checked]:border-emerald-300 data-[state=checked]:bg-emerald-400"
                           />
                           Visible in SQRATCH Shop
                         </label>
-                        <p className="-mt-2 pl-6 text-xs leading-5 text-copy-50">
-                          Shows this product in the public SQRATCH campaign storefront when the
-                          campaign uses the brand catalog.
-                        </p>
                         <label className="flex items-center gap-2">
                           <Checkbox
                             checked={product.selection.isCampaignEligible}
                             disabled={togglingId === product.id}
                             onCheckedChange={() => void toggleEligibility(product)}
+                            aria-label={`Campaign eligible: ${product.title}`}
                             className="border-edge/30 data-[state=checked]:border-emerald-300 data-[state=checked]:bg-emerald-400"
                           />
                           Campaign eligible
                         </label>
-                        <p className="-mt-2 pl-6 text-xs leading-5 text-copy-50">
-                          Marks this product as eligible for campaigns. Choose which eligible
-                          products a campaign features from that campaign&apos;s{" "}
-                          <a href="/dashboard/brand/campaigns" className="underline">
-                            Products page
-                          </a>
-                          .
-                        </p>
                       </div>
 
                       <details className="pt-2">

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PasswordInput } from "@/components/auth/password-input";
 import CommonNavbar from "@/components/commonNavbar";
 import { normalizeInternalRedirectPath } from "@/lib/safe-redirect";
 import {
@@ -326,8 +327,8 @@ function LoginPageInner() {
                         className="
                   mt-2 rounded-2xl
                   border-edge/10 bg-inset/30
-                  text-ink placeholder:text-copy-40
-                  focus-visible:ring-0 focus-visible:border-edge/25
+                  text-ink placeholder:text-copy-65
+                  focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25
                 "
                       />
                     </div>
@@ -336,9 +337,8 @@ function LoginPageInner() {
                       <Label htmlFor="password" className="pl-1 text-copy-70">
                         Password
                       </Label>
-                      <Input
+                      <PasswordInput
                         id="password"
-                        type="password"
                         autoComplete="current-password"
                         value={user.password}
                         onKeyDown={handleEnterSubmit}
@@ -348,12 +348,12 @@ function LoginPageInner() {
                         className="
                   mt-2 rounded-2xl
                   border-edge/10 bg-inset/30
-                  text-ink placeholder:text-copy-40
-                  focus-visible:ring-0 focus-visible:border-edge/25
+                  text-ink placeholder:text-copy-65
+                  focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25
                 "
                       />
                       <p className="mt-2 pl-1 text-sm">
-                        <Link href="/forgot-password" className="text-copy-60 underline hover:text-ink">
+                        <Link href="/forgot-password" className="rounded-sm text-copy-65 underline hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           Forgot your password?
                         </Link>
                       </p>
@@ -371,14 +371,15 @@ function LoginPageInner() {
             border border-edge bg-primary text-primary-foreground
             hover:scale-[1.01] active:scale-[0.99]
             transition
+            focus-visible:ring-2 focus-visible:ring-ring
           "
                 >
-                  Login
+                  {loading ? "Signing in…" : "Login"}
                 </Button>
                 {viewerStatusLoaded && !hasRedeemedQrWarning && (
-                  <p className="text-center text-sm text-copy-60">
+                  <p className="text-center text-sm text-copy-65">
                     Need an account?{" "}
-                    <Link href={signupHref} className="text-ink underline">
+                    <Link href={signupHref} className="rounded-sm text-ink underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                       Sign up
                     </Link>
                   </p>
@@ -389,7 +390,7 @@ function LoginPageInner() {
         </main>
 
         {/* Footer */}
-        <div className="pb-6 text-center text-copy-55">
+        <div className="pb-6 text-center text-copy-65">
           © {new Date().getFullYear()} SQRATCH. All rights reserved.
         </div>
       </div>

@@ -263,6 +263,14 @@ export function BrandShopifyClient({
     <BrandPageShell
       title="Shopify Connect"
       description="Connect the brand Shopify store, view the current connection status, and sync products into the dashboard."
+      actions={
+        <Link
+          href="/dashboard/brand/commerce"
+          className="inline-flex h-9 items-center rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm text-ink hover:bg-glass-10 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          Back to Store
+        </Link>
+      }
     >
       <PageCard>
         {loading ? (
@@ -423,7 +431,23 @@ export function BrandShopifyClient({
             </div>
           )}
 
-          <div className="mt-5 divide-y divide-edge/10 overflow-hidden rounded-2xl border border-edge/10 bg-inset/20">
+          <details
+            open={!brand?.overallConversionTrackingReady}
+            className="mt-5 overflow-hidden rounded-2xl border border-edge/10 bg-inset/20"
+          >
+            <summary className="flex cursor-pointer items-center justify-between gap-2 px-4 py-3 text-sm font-medium text-ink focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+              <span>Setup steps</span>
+              <span
+                className={`text-sm font-normal ${
+                  brand?.overallConversionTrackingReady
+                    ? "text-emerald-700 dark:text-emerald-300"
+                    : "text-amber-700 dark:text-amber-300"
+                }`}
+              >
+                {brand?.overallConversionTrackingReady ? "Complete" : "Needs attention"}
+              </span>
+            </summary>
+          <div className="divide-y divide-edge/10 border-t border-edge/10">
             {[
               {
                 label: "Shopify connection",
@@ -478,6 +502,7 @@ export function BrandShopifyClient({
               </div>
             ))}
           </div>
+          </details>
 
           <Button
             type="button"

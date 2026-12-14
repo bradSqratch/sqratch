@@ -8,6 +8,8 @@
  * - After that, ticks, pauses and the end keep saving the playhead as ordinary progress. They
  *   never request another completion, so credit, events and rewards are untouched.
  */
+import { formatDuration } from "./format-duration";
+
 export const COMPLETION_THRESHOLD = 0.95;
 export const PROGRESS_INTERVAL_MS = 15000;
 /** A resume point this close to the end restarts the lesson instead. */
@@ -104,10 +106,5 @@ export function resolveResumeStart(input: {
 }
 
 export function formatPlaybackTime(totalSeconds: number) {
-  const safe = Math.max(0, Math.floor(totalSeconds));
-  const hours = Math.floor(safe / 3600);
-  const minutes = Math.floor((safe % 3600) / 60);
-  const seconds = safe % 60;
-  const mm = hours > 0 ? String(minutes).padStart(2, "0") : String(minutes);
-  return `${hours > 0 ? `${hours}:` : ""}${mm}:${String(seconds).padStart(2, "0")}`;
+  return formatDuration(totalSeconds);
 }

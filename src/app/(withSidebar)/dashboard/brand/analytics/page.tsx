@@ -526,6 +526,7 @@ export default function BrandAnalyticsPage() {
             </div>
           ) : <AnalyticsCard>
             <h2 className="text-lg font-semibold">By campaign</h2>
+            <TableDisclosure title="By campaign" rowCount={data.byCampaign.length}>
             <div className="mt-4 overflow-x-auto">
               <table className="w-full min-w-[760px] text-left text-sm">
                 <thead className="text-copy-55">
@@ -565,6 +566,7 @@ export default function BrandAnalyticsPage() {
                 </tbody>
               </table>
             </div>
+            </TableDisclosure>
           </AnalyticsCard>}
         </>
       ) : null}
@@ -697,7 +699,8 @@ function CommerceClickSection({
                   </p>
                 )}
               </div>
-              <div className="mt-4 max-h-72 overflow-y-auto pr-1">
+              <TableDisclosure title="Clicks per day" rowCount={data.timeSeries.length}>
+              <div className="max-h-72 overflow-y-auto pr-1">
                 <table className="w-full text-left text-sm">
                   <thead className="text-copy-55">
                     <tr>
@@ -730,6 +733,7 @@ function CommerceClickSection({
                   </tbody>
                 </table>
               </div>
+              </TableDisclosure>
             </AnalyticsCard>
 
             {/* The headline ranking stays in view; the platform, surface, campaign, experience and lesson
@@ -1111,6 +1115,7 @@ function ConversionAnalyticsSection({
               <ProviderBreakdownTable
                 rows={data.attributedOrdersByProvider}
                 emptyLabel="No attributed orders in this range."
+                disclosureTitle="By provider"
               />
             </AnalyticsCard>
 
@@ -1120,6 +1125,7 @@ function ConversionAnalyticsSection({
                 columnLabel="Experience"
                 rows={data.attributedOrdersByExperience}
                 emptyLabel="No attributed orders in this range."
+                disclosureTitle="By Experience"
               />
             </AnalyticsCard>
           </div>
@@ -1136,6 +1142,7 @@ function ConversionAnalyticsSection({
                 columnLabel="Entry campaign"
                 rows={data.attributedOrdersByEntryCampaign}
                 emptyLabel="No attributed orders in this range."
+                disclosureTitle={ENTRY_CAMPAIGN_BREAKDOWN_TITLE}
               />
             </AnalyticsCard>
 
@@ -1150,6 +1157,7 @@ function ConversionAnalyticsSection({
                 columnLabel="Product campaign"
                 rows={data.attributedOrdersByProductCampaign}
                 emptyLabel="No attributed orders in this range."
+                disclosureTitle={PRODUCT_CAMPAIGN_BREAKDOWN_TITLE}
               />
             </AnalyticsCard>
           </div>
@@ -1161,6 +1169,7 @@ function ConversionAnalyticsSection({
                 columnLabel="Creator"
                 rows={data.attributedOrdersByCreator}
                 emptyLabel="No attributed orders in this range."
+                disclosureTitle="By Creator"
               />
             </AnalyticsCard>
 
@@ -1170,6 +1179,7 @@ function ConversionAnalyticsSection({
                 columnLabel="Lesson"
                 rows={data.attributedOrdersByLesson}
                 emptyLabel="No attributed orders in this range."
+                disclosureTitle="By Lesson"
               />
             </AnalyticsCard>
 
@@ -1180,6 +1190,7 @@ function ConversionAnalyticsSection({
                 columnLabel="Product"
                 rows={data.attributedOrdersByProduct}
                 emptyLabel="No attributed orders in this range."
+                disclosureTitle={PRODUCT_BREAKDOWN_TITLE}
               />
             </AnalyticsCard>
           </div>
@@ -1228,7 +1239,8 @@ function ConversionTrendSection({ data }: { data: BrandConversionAnalytics }) {
             No attributed conversions on any day in this range.
           </p>
         ) : (
-          <div className="mt-4 max-h-80 overflow-y-auto">
+          <TableDisclosure title="Attributed conversions per day" rowCount={trend.length}>
+          <div className="max-h-80 overflow-y-auto">
             <table className="w-full text-left text-sm">
               <thead className="text-copy-55">
                 <tr>
@@ -1263,6 +1275,7 @@ function ConversionTrendSection({ data }: { data: BrandConversionAnalytics }) {
               </tbody>
             </table>
           </div>
+          </TableDisclosure>
         )}
       </AnalyticsCard>
 
@@ -1295,6 +1308,8 @@ function ConversionTrendCurrencyTable({
     return formatMoneyRows([{ currencyCode, minor }])[0] ?? "—";
   };
 
+  const title =
+    currencyCode === "UNKNOWN" ? "Order value per day — unknown currency" : `Order value per day — ${currencyCode}`;
   const daysWithActivity = trend.filter(
     (point) =>
       minorForCurrency(point.attributedOrderValueByCurrency, currencyCode) !== null ||
@@ -1304,9 +1319,7 @@ function ConversionTrendCurrencyTable({
 
   return (
     <AnalyticsCard>
-      <h3 className="text-base font-semibold">
-        {currencyCode === "UNKNOWN" ? "Order value per day — unknown currency" : `Order value per day — ${currencyCode}`}
-      </h3>
+      <h3 className="text-base font-semibold">{title}</h3>
       <p className="mt-1 text-xs text-copy-45">
         Shown separately per currency. Amounts in different currencies are never added together.
       </p>
@@ -1315,7 +1328,8 @@ function ConversionTrendCurrencyTable({
       ) : (
         // Wide money tables scroll INSIDE their own container so the page
         // itself never overflows horizontally on mobile.
-        <div className="mt-4 max-h-80 overflow-auto">
+        <TableDisclosure title={title} rowCount={daysWithActivity.length}>
+        <div className="max-h-80 overflow-auto">
           <table className="w-full min-w-[420px] text-left text-sm">
             <thead className="text-copy-55">
               <tr>
@@ -1343,6 +1357,7 @@ function ConversionTrendCurrencyTable({
             </tbody>
           </table>
         </div>
+        </TableDisclosure>
       )}
     </AnalyticsCard>
   );
@@ -1407,14 +1422,16 @@ function MoneyRowsCard({
 function ProviderBreakdownTable({
   rows,
   emptyLabel,
+  disclosureTitle,
 }: {
   rows: ProviderBreakdownRow[];
   emptyLabel: string;
+  disclosureTitle?: string;
 }) {
   if (rows.length === 0) {
     return <p className="mt-4 text-sm text-copy-55">{emptyLabel}</p>;
   }
-  return (
+  const table = (
     <div className="mt-4 overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead className="text-copy-55">
@@ -1434,6 +1451,11 @@ function ProviderBreakdownTable({
       </table>
     </div>
   );
+  return disclosureTitle ? (
+    <TableDisclosure title={disclosureTitle} rowCount={rows.length}>{table}</TableDisclosure>
+  ) : (
+    table
+  );
 }
 
 /** Reasonable footprint for a breakdown that could otherwise grow unbounded. */
@@ -1443,17 +1465,19 @@ function NamedBreakdownTable({
   columnLabel,
   rows,
   emptyLabel,
+  disclosureTitle,
 }: {
   columnLabel: string;
   rows: NamedBreakdownRow[];
   emptyLabel: string;
+  disclosureTitle?: string;
 }) {
   if (rows.length === 0) {
     return <p className="mt-4 text-sm text-copy-55">{emptyLabel}</p>;
   }
   const visible = rows.slice(0, CONVERSION_BREAKDOWN_DISPLAY_LIMIT);
   const hiddenCount = rows.length - visible.length;
-  return (
+  const table = (
     <div className="mt-4 overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead className="text-copy-55">
@@ -1475,6 +1499,11 @@ function NamedBreakdownTable({
         <p className="mt-2 text-xs text-copy-45">+{hiddenCount} more not shown.</p>
       )}
     </div>
+  );
+  return disclosureTitle ? (
+    <TableDisclosure title={disclosureTitle} rowCount={visible.length}>{table}</TableDisclosure>
+  ) : (
+    table
   );
 }
 
@@ -1535,6 +1564,47 @@ function AnalyticsCard({ children }: { children: React.ReactNode }) {
     <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
       {children}
     </div>
+  );
+}
+
+/**
+ * Labelled disclosure around a detail table. A native <details> keeps its
+ * children in the DOM when closed, so the table is fully rendered either way;
+ * folding it keeps the headline totals as the first thing a reader sees.
+ */
+function TableDisclosure({
+  title,
+  rowCount,
+  children,
+}: {
+  title: string;
+  rowCount: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <details className="group mt-4 rounded-xl border border-edge/10 bg-inset/20">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-glass-5 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 break-words">
+          View table: {title}{" "}
+          <span className="tabular-nums text-copy-60">
+            ({rowCount} {rowCount === 1 ? "row" : "rows"})
+          </span>
+        </span>
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="size-4 shrink-0 text-copy-60 transition-transform duration-200 group-open:rotate-180"
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </summary>
+      <div className="px-4 pb-4">{children}</div>
+    </details>
   );
 }
 

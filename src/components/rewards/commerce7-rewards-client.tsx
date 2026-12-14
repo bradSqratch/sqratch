@@ -27,7 +27,7 @@ const accessHelp: Partial<Record<AccessState, string>> = {
 /** How long the "Copied" feedback stays before the button reads "Copy coupon" again. */
 const COPY_FEEDBACK_MS = 2000;
 type Rewards = { viewerState?: "SIGNED_OUT" | "LOCKED" | "READY"; offers: Offer[]; claims: Claim[]; points: number | null };
-export function Commerce7RewardsClient({ experienceSlug, campaignId, showErrors = true, showPoints = true }: { experienceSlug?: string; campaignId?: string; showErrors?: boolean; showPoints?: boolean }) {
+export function Commerce7RewardsClient({ experienceSlug, campaignId, showErrors = true, showPoints = true, onResolved, hideEmptyState = false }: { experienceSlug?: string; campaignId?: string; showErrors?: boolean; showPoints?: boolean; /** Called when a load settles: how many offers and claims there are (a signed-out or locked notice counts as 1) and whether the load failed. */ onResolved?: (count: number, hadError: boolean) => void; /** The parent owns the combined "no rewards" message, so this card renders nothing when empty. */ hideEmptyState?: boolean }) {
   const contextKey = JSON.stringify([experienceSlug ?? null, campaignId ?? null]);
   const contextRef = useRef(contextKey); contextRef.current = contextKey;
   const [loaded, setLoaded] = useState<{ contextKey: string; value: Rewards } | null>(null);
@@ -61,6 +61,9 @@ export function Commerce7RewardsClient({ experienceSlug, campaignId, showErrors 
   // A failed LOAD is its own state with a Retry; it is never confused with "no rewards" (which renders nothing) or with a failed claim.
   const loadRewards = useCallback(() => { setLoadError(null); return load().catch((failure) => { if (showErrors && contextRef.current === contextKey) setLoadError(getErrorMessage(failure, "Could not load Commerce7 rewards.")); }); }, [load, showErrors, contextKey]);
   useEffect(() => { setError(null); void loadRewards(); return invalidateLoad; }, [loadRewards, invalidateLoad]);
+  const onResolvedRef = useRef(onResolved); onResolvedRef.current = onResolved;
+  const resolvedCount = data ? (data.viewerState === "SIGNED_OUT" || data.viewerState === "LOCKED" ? 1 : data.offers.length + data.claims.length) : null;
+  useEffect(() => { if (resolvedCount === null && !loadError) return; onResolvedRef.current?.(resolvedCount ?? 0, Boolean(loadError)); }, [resolvedCount, loadError]);
   const retryRunning = useRef(false);
   async function retryLoad() { if (retryRunning.current) return; retryRunning.current = true; setRetrying(true); try { await loadRewards(); } finally { retryRunning.current = false; if (mounted.current) setRetrying(false); } }
   async function action(work: () => Promise<unknown>) {
@@ -90,7 +93,7 @@ export function Commerce7RewardsClient({ experienceSlug, campaignId, showErrors 
     const login = () => router.push(buildLoginPathWithCallback(`${window.location.pathname}${window.location.search}`));
     return <section className="rounded-2xl border p-5 space-y-3"><h2 className="text-xl font-semibold">Commerce7 rewards</h2>{data.viewerState === "SIGNED_OUT" ? <><p className="text-sm">Sign in to view the rewards available for this experience.</p><Button onClick={login}>Log in</Button></> : <p className="text-sm">You have not unlocked this campaign yet. Scan and unlock this campaign to view its rewards.</p>}</section>;
   }
-  if (!data.offers.length && !data.claims.length) return null;
+  if (!data.offers.length && !data.claims.length) return hideEmptyState ? null : <p className="text-sm text-copy-65">No Commerce7 rewards are available right now.</p>;
   const points = data.points ?? 0; // READY always carries a number; SIGNED_OUT/LOCKED returned above.
   const hasExclusive = data.offers.some((offer) => offer.rewardMode === "EXCLUSIVE_PRODUCT_ACCESS");
   return <section className="rounded-2xl border p-5 space-y-4">

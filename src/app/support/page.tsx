@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import CommonNavbar from "@/components/commonNavbar";
 import SiteFooter from "@/components/home/site-footer";
-import { ShieldCheck } from "lucide-react";
+import { ChevronDown, ShieldCheck } from "lucide-react";
 import { ContactBlock } from "@/components/contact/contact-block";
 import { PageFade } from "@/components/ui/page-fade";
 import { SUPPORT_TOPICS } from "@/lib/support-topics";
@@ -46,8 +46,12 @@ export default function SupportPage() {
             <div className="mt-4 divide-y divide-edge/10">
               {SUPPORT_TOPICS.map((topic) => (
                 <details key={topic.id} className="group py-3">
-                  <summary className="cursor-pointer list-none text-[16px] font-medium text-ink marker:hidden">
-                    {topic.title}
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-4 rounded-lg py-1 text-[16px] font-medium text-ink marker:hidden focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                    <span className="min-w-0 break-words">{topic.title}</span>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="h-4 w-4 shrink-0 text-copy-75 transition-transform duration-200 group-open:rotate-180"
+                    />
                   </summary>
                   <ul className="mt-3 list-disc space-y-2 pl-5 text-[15px] leading-[150%] text-copy-75">
                     {topic.steps.map((step) => (
@@ -82,13 +86,13 @@ export default function SupportPage() {
                   <div className="mt-5 flex flex-wrap gap-3">
                     <Link
                       href="/privacy"
-                      className="rounded-full border border-edge/15 bg-glass-5 px-4 py-2 text-[14px] text-copy-90 transition hover:bg-glass-10"
+                      className="rounded-full border border-edge/15 bg-glass-5 px-4 py-2 text-[14px] text-copy-90 transition hover:bg-glass-10 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                     >
                       Privacy Policy
                     </Link>
                     <Link
                       href="/terms"
-                      className="rounded-full border border-edge/15 bg-glass-5 px-4 py-2 text-[14px] text-copy-90 transition hover:bg-glass-10"
+                      className="rounded-full border border-edge/15 bg-glass-5 px-4 py-2 text-[14px] text-copy-90 transition hover:bg-glass-10 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                     >
                       Terms of Service
                     </Link>

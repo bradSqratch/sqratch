@@ -130,7 +130,15 @@ async function fetchRedemptionPage(cursor: string | null) {
   return { redemptions: (json?.data ?? []) as ShopifyRewardRedemption[], nextCursor: (json?.pagination?.nextCursor ?? null) as string | null };
 }
 
-export function ShopifyRewardsClient() {
+export function ShopifyRewardsClient({
+  onResolved,
+  hideEmptyState = false,
+}: {
+  /** Called whenever a load settles: how many offers loaded and whether the load failed. */
+  onResolved?: (count: number, hadError: boolean) => void;
+  /** The parent owns the combined "no rewards" message, so this card skips its own. */
+  hideEmptyState?: boolean;
+} = {}) {
   const router = useRouter();
   const [offers, setOffers] = useState<ShopifyRewardOffer[]>([]);
   const [redemptions, setRedemptions] = useState<ShopifyRewardRedemption[]>([]);
@@ -142,6 +150,10 @@ export function ShopifyRewardsClient() {
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [issuedCodeByOffer, setIssuedCodeByOffer] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const onResolvedRef = useRef(onResolved);
+  onResolvedRef.current = onResolved;
   // Stores the idempotency key for in-flight or uncertain redemptions, keyed
   // by offerId. The same key is reused when retrying after a transport error.
   // Cleared on confirmed success or confirmed terminal failure so that a new
@@ -151,6 +163,7 @@ export function ShopifyRewardsClient() {
   async function loadRewards() {
     setLoading(true);
     setError(null);
+    setLoadFailed(false);
 
     try {
       const [offerData, page] = await Promise.all([
@@ -162,6 +175,7 @@ export function ShopifyRewardsClient() {
       setRedemptionCursor(page.nextCursor);
     } catch (loadError) {
       setError(getErrorMessage(loadError, "Failed to load Shopify rewards."));
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -170,6 +184,11 @@ export function ShopifyRewardsClient() {
   useEffect(() => {
     void loadRewards();
   }, []);
+
+  useEffect(() => {
+    if (loading) return;
+    onResolvedRef.current?.(offers.length, loadFailed);
+  }, [loading, offers.length, loadFailed]);
 
   async function loadMoreRedemptions() {
     if (!redemptionCursor || loadingMore) return;
@@ -187,9 +206,15 @@ export function ShopifyRewardsClient() {
   }
 
   async function copyCode(code: string) {
-    await navigator.clipboard.writeText(code);
-    setCopiedCode(code);
-    window.setTimeout(() => setCopiedCode(null), 1800);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopyFailed(false);
+      setCopiedCode(code);
+      window.setTimeout(() => setCopiedCode(null), 1800);
+    } catch {
+      setCopiedCode(null);
+      setCopyFailed(true);
+    }
   }
 
   async function redeemOffer(offer: ShopifyRewardOffer) {
@@ -275,7 +300,27 @@ export function ShopifyRewardsClient() {
             </div>
           </div>
 
-          {error ? <p className="mt-4 text-sm text-red-700 dark:text-red-300">{error}</p> : null}
+          {error ? (
+            <div role="alert" className="mt-4 flex flex-wrap items-center gap-3">
+              <p className="min-w-0 break-words text-sm text-red-700 dark:text-red-300">{error}</p>
+              {loadFailed ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={loading}
+                  onClick={() => void loadRewards()}
+                  className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+                >
+                  {loading ? "Retrying..." : "Retry"}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {copyFailed ? (
+            <p role="alert" className="mt-4 break-words text-sm text-red-700 dark:text-red-300">
+              Couldn&apos;t copy. Select the code and copy it manually.
+            </p>
+          ) : null}
 
           <div className="mt-5 grid gap-4 lg:grid-cols-2">
             {loading ? (
@@ -283,9 +328,11 @@ export function ShopifyRewardsClient() {
                 Loading Shopify rewards...
               </div>
             ) : offers.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-edge/10 bg-inset/20 p-5 text-sm text-copy-55 lg:col-span-2">
-                No Shopify rewards are available right now.
-              </div>
+              loadFailed || hideEmptyState ? null : (
+                <div className="rounded-2xl border border-dashed border-edge/10 bg-inset/20 p-5 text-sm text-copy-65 lg:col-span-2">
+                  No Shopify rewards are available right now.
+                </div>
+              )
             ) : (
               offers.map((offer) => {
                 const issuedCode = issuedCodeByOffer[offer.id];

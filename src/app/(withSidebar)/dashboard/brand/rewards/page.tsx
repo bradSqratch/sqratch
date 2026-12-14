@@ -7,7 +7,7 @@ import Image from "next/image";
 import { Commerce7BrandRewardsPanel } from "@/components/rewards/commerce7-brand-rewards";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, ChevronDown, Gift, Package, Pencil, Power, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronDown, Gift, Package, Pencil, Power, RefreshCw, X } from "lucide-react";
 import { BrandPageShell } from "@/components/brand/page-shell";
 import { RequestError, fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import {
@@ -252,6 +252,8 @@ function ShopifyBrandRewardsPanel({ onConnectionChanged }: { onConnectionChanged
   // failure is shown inside the picker and never touches the connection status.
   const [productsRequested, setProductsRequested] = useState(false);
   const [productsError, setProductsError] = useState<OperationFailureView | null>(null);
+  // UI-only name filter for the product picker; selections are never affected by it.
+  const [productQuery, setProductQuery] = useState("");
   const [statusLoadFailed, setStatusLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [disablingId, setDisablingId] = useState<string | null>(null);
@@ -287,6 +289,24 @@ function ShopifyBrandRewardsPanel({ onConnectionChanged }: { onConnectionChanged
 
     return map;
   }, [offers]);
+
+  // Selected products stay listed as chips even when the name filter hides them
+  // from the list below, so a filtered-out selection is never invisible.
+  const selectedProductChips = useMemo(() => {
+    const catalogTitles = new Map(products.map((product) => [product.shopifyProductGid, product.title]));
+    return form.selectedProductGids.map((gid) => ({
+      gid,
+      title: catalogTitles.get(gid) || offerProductsByGid.get(gid)?.title || gid,
+    }));
+  }, [products, form.selectedProductGids, offerProductsByGid]);
+  const productQueryText = productQuery.trim().toLowerCase();
+  const visibleProducts = useMemo(
+    () =>
+      productQueryText
+        ? products.filter((product) => product.title.toLowerCase().includes(productQueryText))
+        : products,
+    [products, productQueryText],
+  );
 
   const editingOffer = useMemo(
     () => offers.find((offer) => offer.id === editingOfferId) || null,
@@ -431,6 +451,13 @@ function ShopifyBrandRewardsPanel({ onConnectionChanged }: { onConnectionChanged
         selectedProductGids: next,
       };
     });
+  }
+
+  function removeSelectedProduct(gid: string) {
+    setForm((current) => ({
+      ...current,
+      selectedProductGids: current.selectedProductGids.filter((selected) => selected !== gid),
+    }));
   }
 
   function acknowledgeCurrencyChange() {
@@ -1181,13 +1208,53 @@ function ShopifyBrandRewardsPanel({ onConnectionChanged }: { onConnectionChanged
               </div>
             ) : null}
 
+            {products.length > 0 ? (
+              <div className="mt-4 space-y-3">
+                <Input
+                  type="search"
+                  aria-label="Search products"
+                  placeholder="Search products by name"
+                  value={productQuery}
+                  onChange={(event) => setProductQuery(event.target.value)}
+                  className="h-9 rounded-lg border-edge/15 bg-inset/20 text-sm text-ink focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                />
+                {selectedProductChips.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs tabular-nums text-copy-60">
+                      Selected ({selectedProductChips.length})
+                    </span>
+                    {selectedProductChips.map((item) => (
+                      <span
+                        key={item.gid}
+                        className="inline-flex max-w-full items-center gap-1 rounded-full border border-edge/15 bg-glass-6 py-1 pl-3 pr-1 text-xs text-ink"
+                      >
+                        <span className="min-w-0 break-words">{item.title}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${item.title} from selection`}
+                          onClick={() => removeSelectedProduct(item.gid)}
+                          className="rounded-full p-1 text-copy-60 hover:bg-glass-10 hover:text-ink focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        >
+                          <X className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="mt-4 grid max-h-[520px] gap-3 overflow-y-auto pr-1 lg:grid-cols-2">
               {products.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-edge/10 p-4 text-sm text-copy-55">
                   No Shopify products loaded.
                 </div>
+              ) : visibleProducts.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-edge/10 p-4 text-sm text-copy-55 lg:col-span-2">
+                  No products match
+                </div>
               ) : (
-                products.map((product) => (
+                visibleProducts.map((product) => (
                   <label
                     key={product.shopifyProductGid}
                     className="flex cursor-pointer gap-4 rounded-2xl border border-edge/10 bg-card dark:bg-[#111528] p-3"

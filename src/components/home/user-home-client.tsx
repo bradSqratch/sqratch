@@ -6,6 +6,7 @@ import CommonNavbar from "@/components/commonNavbar";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard, ProgressBar } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
+import { formatDuration } from "@/lib/format-duration";
 
 type UserMe = {
   id: string;
@@ -126,7 +127,7 @@ export function UserHomeClient() {
       <div className="relative z-10 flex min-h-screen flex-col">
         <CommonNavbar />
 
-        <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pb-12 pt-28 sm:pt-32">
+        <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pb-8 pt-28 sm:pt-32">
           {loading ? (
             <div className="flex flex-1 items-center justify-center">
               <div className="flex flex-col items-center gap-4">
@@ -144,7 +145,7 @@ export function UserHomeClient() {
             <>
               <section>
                 <PageCard>
-                  <p className="text-xs uppercase tracking-[0.28em] text-copy-45">
+                  <p className="text-xs uppercase tracking-[0.28em] text-copy-60">
                     My Learning
                   </p>
                   <h1 className="mt-3 text-4xl font-bold tracking-[-0.03em] sm:text-5xl">
@@ -187,7 +188,7 @@ export function UserHomeClient() {
                               <h3 className="text-xl font-semibold">
                                 {unlock.campaign.name}
                               </h3>
-                              <p className="mt-2 text-sm text-copy-55">
+                              <p className="mt-2 text-sm text-copy-60">
                                 {unlock.campaign.brand
                                   ? `by ${unlock.campaign.brand.name}`
                                   : "Unlocked campaign"}
@@ -199,7 +200,7 @@ export function UserHomeClient() {
                               )}
                             </div>
 
-                            <div className="text-sm text-copy-50">
+                            <div className="text-sm text-copy-60">
                               Unlocked {formatDate(unlock.unlockedAt)}
                             </div>
                           </div>
@@ -218,7 +219,7 @@ export function UserHomeClient() {
                                     {experience.description}
                                   </p>
                                 )}
-                                <p className="mt-4 text-xs uppercase tracking-[0.24em] text-copy-45">
+                                <p className="mt-4 text-xs uppercase tracking-[0.24em] text-copy-60">
                                   {experience.courseCount} courses
                                 </p>
                                 <Button
@@ -251,18 +252,18 @@ export function UserHomeClient() {
                           key={item.progressId}
                           className="rounded-3xl border border-edge/10 bg-inset/20 p-5"
                         >
-                          <p className="text-xs uppercase tracking-[0.24em] text-copy-45">
+                          <p className="text-xs uppercase tracking-[0.24em] text-copy-60">
                             {item.experience.title}
                             {item.campaign?.name ? ` • ${item.campaign.name}` : ""}
                           </p>
                           <h3 className="mt-2 text-lg font-semibold">
                             {item.lesson.title}
                           </h3>
-                          <p className="mt-1 text-sm text-copy-55">
+                          <p className="mt-1 text-sm text-copy-60">
                             {item.course.title}
                           </p>
                           <p className="mt-3 text-sm text-copy-65">
-                            Resume at {item.lastPositionSeconds}s • last watched{" "}
+                            Resume at {formatDuration(item.lastPositionSeconds)} • last watched{" "}
                             {formatDate(item.updatedAt)}
                           </p>
                           <div className="mt-4">

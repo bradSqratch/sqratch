@@ -22,7 +22,7 @@ export function DecisionDialog({
 }) {
   return (
     <Dialog open={Boolean(target)} onOpenChange={(open) => { if (!open && !busy) onCancel(); }}>
-      <DialogContent className="border-edge/10 bg-card dark:bg-[#0B183D] text-ink sm:max-w-lg">
+      <DialogContent className="border-edge/15 bg-card text-ink sm:max-w-lg">
         {/* Keyed by request+action so each decision starts with empty fields. */}
         {target && <DecisionForm key={`${target.kind}:${target.requestId}:${target.action}`} target={target} busy={busy} onCancel={onCancel} onSubmit={onSubmit} />}
       </DialogContent>
@@ -44,17 +44,18 @@ function DecisionForm({ target, busy, onCancel, onSubmit }: { target: DecisionTa
       </DialogHeader>
       <div className="space-y-4">
         <div className="space-y-2">
-          <Label htmlFor="decision-reason">Reason {rejecting ? "(required)" : "(optional)"} - Shown to the applicant</Label>
-          <Textarea id="decision-reason" value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} placeholder={rejecting ? "Explain why the application was not accepted." : "Optional message for the applicant."} />
+          <Label htmlFor="decision-reason">Reason {rejecting ? "(required)" : "(optional)"}</Label>
+          <p id="decision-reason-hint" className="text-xs text-copy-60">Shown to the applicant.</p>
+          <Textarea id="decision-reason" aria-describedby="decision-reason-hint" value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} placeholder={rejecting ? "Explain why the application was not accepted." : "Optional message for the applicant."} />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="decision-note">Internal note (optional) - Internal only</Label>
-          <Textarea id="decision-note" value={internalNote} maxLength={2000} onChange={(event) => setInternalNote(event.target.value)} placeholder="Only administrators can see this." />
-          <p className="text-xs text-copy-55">Never shown to the applicant or included in emails.</p>
+          <Label htmlFor="decision-note">Internal note (optional)</Label>
+          <Textarea id="decision-note" aria-describedby="decision-note-hint" value={internalNote} maxLength={2000} onChange={(event) => setInternalNote(event.target.value)} placeholder="Only administrators can see this." />
+          <p id="decision-note-hint" className="text-xs text-copy-60">Internal only. Never shown to the applicant or included in emails.</p>
         </div>
       </div>
       <DialogFooter>
-        <Button type="button" variant="outline" className="border-edge/10 bg-transparent text-ink hover:bg-glass-10" disabled={busy} onClick={onCancel}>Cancel</Button>
+        <Button type="button" variant="outline" className="border-edge/15 bg-transparent text-ink hover:bg-glass-10" disabled={busy} onClick={onCancel}>Cancel</Button>
         <Button type="button" disabled={busy || missingReason} onClick={() => onSubmit(target, { reason: reason.trim(), internalNote: internalNote.trim() })}>
           {busy ? "Saving..." : rejecting ? "Reject" : "Approve"}
         </Button>

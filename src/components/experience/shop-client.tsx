@@ -416,6 +416,7 @@ export function ExperienceShopClient({
                   <Commerce7RewardsClient
                     experienceSlug={experienceSlug}
                     campaignId={shopMeta?.campaign?.id}
+                    hideEmptyState
                   />
                 )}
               </div>

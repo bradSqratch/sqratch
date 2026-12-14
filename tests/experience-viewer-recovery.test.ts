@@ -32,7 +32,7 @@ test("rewards render independently of products and every failure has a retry", (
   // The rewards disclosure follows the whole product conditional, so no product branch can hide it.
   const afterProducts = shop.indexOf("{/* Points rewards are independent of products");
   assert.ok(productStates > 0 && productStates < products && products < afterProducts && afterProducts < rewards);
-  assert.match(shop, /<Commerce7RewardsClient\s+experienceSlug=\{experienceSlug\}\s+campaignId=\{shopMeta\?\.campaign\?\.id\}\s*\/>/);
+  assert.match(shop, /<Commerce7RewardsClient\s+experienceSlug=\{experienceSlug\}\s+campaignId=\{shopMeta\?\.campaign\?\.id\}(\s+hideEmptyState)?\s*\/>/);
   assert.match(shop, /Products could not be loaded\./);
   assert.match(shop, /onClick=\{\(\) => void fetchPage\(null\)\}/);
 

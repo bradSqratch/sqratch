@@ -79,7 +79,7 @@ export default function CampaignPage() {
       <div className="relative z-10 flex min-h-screen flex-col">
         <CommonNavbar />
 
-        <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pt-28 pb-12 sm:pt-32">
+        <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pt-28 pb-8 sm:pt-32">
           {loading ? (
             <div className="flex flex-1 items-center justify-center">
               <div className="flex flex-col items-center gap-4">
@@ -173,7 +173,7 @@ export default function CampaignPage() {
                                 className="h-full w-full object-cover"
                               />
                             ) : (
-                              <div className="flex h-full items-center justify-center text-copy-40">
+                              <div className="flex h-full items-center justify-center text-copy-60">
                                 No cover image
                               </div>
                             )}
@@ -185,16 +185,18 @@ export default function CampaignPage() {
                             </h3>
                           </div>
 
-                          <Button
-                            asChild
-                            className="w-full rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
-                          >
-                            <a
-                              href={`/api/public/campaign/${encodeURIComponent(campaignSlug)}/experience/${encodeURIComponent(exp.slug)}`}
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              asChild
+                              className="w-full rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea] sm:w-auto"
                             >
-                              Continue
-                            </a>
-                          </Button>
+                              <a
+                                href={`/api/public/campaign/${encodeURIComponent(campaignSlug)}/experience/${encodeURIComponent(exp.slug)}`}
+                              >
+                                Continue
+                              </a>
+                            </Button>
+                          </div>
                         </CardContent>
                       </Card>
                     ))}

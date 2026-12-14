@@ -33,7 +33,7 @@ export function AuthPageShell({
             {children}
           </Card>
         </main>
-        <div className="pb-6 text-center text-copy-55">
+        <div className="pb-6 text-center text-copy-65">
           © {new Date().getFullYear()} SQRATCH. All rights reserved.
         </div>
       </div>
@@ -42,6 +42,9 @@ export function AuthPageShell({
 }
 
 export const authInputClass =
-  "mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25";
+  "mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25";
 export const authButtonClass =
-  "w-full rounded-full py-6 border border-edge bg-primary text-primary-foreground hover:scale-[1.01] active:scale-[0.99] transition";
+  "w-full rounded-full py-6 border border-edge bg-primary text-primary-foreground hover:scale-[1.01] active:scale-[0.99] transition focus-visible:ring-2 focus-visible:ring-ring";
+/** Visible focus for in-page text links (Back to login, Forgot password, etc.). */
+export const authLinkClass =
+  "rounded-sm underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";

@@ -18,7 +18,7 @@ function renderText(text: string) {
         <a
           key={`${part}-${index}`}
           href="mailto:support@sqratch.com"
-          className="font-medium text-purple-700 dark:text-purple-200 underline decoration-purple-200/35 underline-offset-4 transition hover:decoration-purple-200"
+          className="rounded-sm font-medium text-ink underline underline-offset-4 transition hover:text-ink/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           {part}
         </a>
@@ -30,7 +30,7 @@ function renderText(text: string) {
         <a
           key={`${part}-${index}`}
           href="/privacy"
-          className="font-medium text-purple-700 dark:text-purple-200 underline decoration-purple-200/35 underline-offset-4 transition hover:decoration-purple-200"
+          className="rounded-sm font-medium text-ink underline underline-offset-4 transition hover:text-ink/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           {part}
         </a>
@@ -63,10 +63,9 @@ function LegalBlockContent({ block }: { block: LegalBlock }) {
 
   if (block.type === "bullets") {
     return (
-      <ul className="space-y-2.5 pl-1">
+      <ul className="list-disc space-y-1.5 pl-6">
         {block.items.map((item) => (
-          <li key={item} className="flex gap-3">
-            <span className="mt-[0.72rem] h-1.5 w-1.5 shrink-0 rounded-full bg-purple-200/75" />
+          <li key={item}>
             {block.code ? (
               <code className="rounded-md border border-emerald-300/15 bg-emerald-300/8 px-2 py-0.5 font-mono text-[0.9em] text-emerald-700 dark:text-emerald-200">
                 {item}
@@ -82,7 +81,7 @@ function LegalBlockContent({ block }: { block: LegalBlock }) {
 
   if (block.type === "contact") {
     return (
-      <address className="not-italic leading-7 text-copy-78">
+      <address className="not-italic leading-relaxed text-copy-75">
         {block.lines.map((line) => (
           <span key={line} className="block">
             {renderText(line)}
@@ -111,7 +110,7 @@ function LegalBlockContent({ block }: { block: LegalBlock }) {
 function LegalSectionContent({ section }: { section: LegalSection }) {
   if (section.blocks) {
     return (
-      <div className="mt-5 space-y-4 text-[15px] leading-7 text-copy-72 sm:text-[16px] sm:leading-8">
+      <div className="mt-5 space-y-4 text-[15px] leading-relaxed text-copy-75 sm:text-[16px]">
         {section.blocks.map((block, index) => (
           <LegalBlockContent
             key={`${section.title}-${block.type}-${index}`}
@@ -125,7 +124,7 @@ function LegalSectionContent({ section }: { section: LegalSection }) {
   return (
     <>
       {section.paragraphs ? (
-        <div className="mt-4 space-y-4 text-[15px] leading-7 text-copy-72 sm:text-[16px] sm:leading-8">
+        <div className="mt-4 space-y-4 text-[15px] leading-relaxed text-copy-75 sm:text-[16px]">
           {section.paragraphs.map((paragraph) => (
             <p key={paragraph}>{renderText(paragraph)}</p>
           ))}
@@ -133,10 +132,9 @@ function LegalSectionContent({ section }: { section: LegalSection }) {
       ) : null}
 
       {section.bullets ? (
-        <ul className="mt-4 space-y-2 text-[15px] leading-7 text-copy-72 sm:text-[16px] sm:leading-8">
+        <ul className="mt-4 list-disc space-y-1.5 pl-6 text-[15px] leading-relaxed text-copy-75 sm:text-[16px]">
           {section.bullets.map((bullet) => (
-            <li key={bullet} className="flex gap-3">
-              <span className="mt-3 h-1.5 w-1.5 shrink-0 rounded-full bg-purple-200/75" />
+            <li key={bullet}>
               <span>{renderText(bullet)}</span>
             </li>
           ))}
@@ -171,14 +169,14 @@ export function LegalPage({ document }: { document: LegalDocument }) {
             <PageFade as="h1" variant="heading" className="mt-4 bg-[image:var(--heading-gradient)] bg-clip-text text-[40px] font-bold leading-[105%] tracking-[-0.03em] text-transparent drop-shadow-[0_0_12px_rgba(236,236,236,0.45)] sm:text-[56px] lg:text-[64px]">
               {document.title}
             </PageFade>
-            <PageFade variant="supporting-text" className="mt-5 flex flex-col items-center justify-center gap-2 text-sm text-copy-58 sm:flex-row sm:gap-4">
+            <PageFade variant="supporting-text" className="mt-5 flex flex-col items-center justify-center gap-2 text-sm text-copy-65 sm:flex-row sm:gap-4">
               <span>Effective Date: {document.effectiveDate}</span>
-              <span className="hidden text-copy-25 sm:inline">•</span>
+              <span className="hidden text-copy-45 sm:inline">•</span>
               <span>Company: {document.company}</span>
-              <span className="hidden text-copy-25 sm:inline">•</span>
+              <span className="hidden text-copy-45 sm:inline">•</span>
               <a
                 href={`mailto:${document.contact}`}
-                className="underline decoration-white/25 underline-offset-4 hover:decoration-white/70"
+                className="rounded-sm text-ink underline underline-offset-4 hover:text-ink/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 {document.contact}
               </a>
@@ -187,7 +185,7 @@ export function LegalPage({ document }: { document: LegalDocument }) {
 
           <PageFade as="article" variant="card" className="mt-10 rounded-[28px] border border-edge/15 bg-glass-6 p-5 shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_30px_90px_rgba(0,0,0,0.55)] backdrop-blur-xl sm:p-8 lg:p-10">
             <div className="mx-auto max-w-3xl">
-              <div className="space-y-5 text-[15px] leading-7 text-copy-76 sm:text-[16px] sm:leading-8">
+              <div className="space-y-5 text-[15px] leading-relaxed text-copy-75 sm:text-[16px]">
                 {document.intro.map((paragraph) => (
                   <p key={paragraph}>{renderText(paragraph)}</p>
                 ))}
@@ -209,7 +207,7 @@ export function LegalPage({ document }: { document: LegalDocument }) {
                         : "rounded-3xl border border-edge/10 bg-inset/20 p-5 sm:p-6"
                     }
                   >
-                    <h2 className="text-xl font-semibold tracking-[-0.01em] text-purple-700 dark:text-purple-200 sm:text-2xl">
+                    <h2 className="text-xl font-semibold tracking-[-0.01em] text-ink sm:text-2xl">
                       {section.title}
                     </h2>
 

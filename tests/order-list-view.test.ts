@@ -2,7 +2,12 @@ import "./env-setup";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { brandCommerceOrdersGetImpl } from "../src/app/api/brand/commerce/orders/route";
-import { describeOrderRowDates, sanitizeOrderListReturnQuery } from "../src/lib/commerce/order-list-view";
+import {
+  describeOrderRowDates,
+  listActiveSecondaryFilters,
+  sanitizeOrderListReturnQuery,
+  summarizeActiveFilters,
+} from "../src/lib/commerce/order-list-view";
 import type { BrandAdminContext } from "../src/lib/brand-auth";
 
 const context: BrandAdminContext = {
@@ -149,5 +154,42 @@ describe("list filters carried to the detail page and back", () => {
   test("accepts a leading question mark and nothing at all", () => {
     assert.equal(sanitizeOrderListReturnQuery("?connectionId=c_1"), "connectionId=c_1");
     assert.equal(sanitizeOrderListReturnQuery(""), "");
+  });
+});
+
+describe("summarizeActiveFilters", () => {
+  test("says only 'More filters' when no secondary filter is set", () => {
+    assert.equal(summarizeActiveFilters({}), "More filters");
+    assert.equal(
+      summarizeActiveFilters({ orderNumber: "  ", financialStatus: "", fulfillmentStatus: "", attributed: "", sort: "" }),
+      "More filters",
+    );
+  });
+
+  test("lists the active filters as short text", () => {
+    assert.equal(
+      summarizeActiveFilters({ attributed: "unavailable", financialStatus: "PAID" }),
+      "More filters · Attribution: Unavailable, Status: Paid",
+    );
+    assert.deepEqual(
+      listActiveSecondaryFilters({
+        attributed: "attributed",
+        financialStatus: "PARTIALLY_PAID",
+        fulfillmentStatus: "UNFULFILLED",
+        orderNumber: " 1002 ",
+        sort: "received",
+      }),
+      [
+        "Attribution: Attributed",
+        "Status: Partially paid",
+        "Fulfillment: Unfulfilled",
+        "Order: 1002",
+        "Sort: Received by SQRATCH",
+      ],
+    );
+  });
+
+  test("an unknown value is shown as given rather than hidden", () => {
+    assert.equal(summarizeActiveFilters({ financialStatus: "WEIRD" }), "More filters · Status: WEIRD");
   });
 });

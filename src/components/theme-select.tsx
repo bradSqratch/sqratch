@@ -1,6 +1,6 @@
 "use client";
 
-import { Moon, Sun, SunMoon } from "lucide-react";
+import { ChevronDown, Moon, Sun, SunMoon } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useSyncExternalStore } from "react";
 
@@ -13,12 +13,12 @@ export function ThemeSelect() {
   const mounted = useSyncExternalStore(subscribe, () => true, () => false);
 
   return (
-    <label className="flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-background/80 px-2.5 py-1.5 text-foreground">
+    <label className="relative flex shrink-0 items-center gap-1.5 rounded-full border border-edge/15 bg-glass-5 py-1.5 pl-2.5 pr-6 text-ink">
       <SunMoon aria-hidden="true" className="size-4" />
       <span className="sr-only">Appearance</span>
       <select
         aria-label="Appearance"
-        className="max-w-20 cursor-pointer rounded-sm bg-transparent text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="w-[4.5rem] cursor-pointer appearance-none rounded-sm bg-transparent text-xs text-ink outline-none focus-visible:ring-2 focus-visible:ring-ring"
         value={mounted ? theme : "system"}
         disabled={!mounted}
         onChange={(event) => setTheme(event.target.value)}
@@ -27,6 +27,7 @@ export function ThemeSelect() {
         <option value="light">Light</option>
         <option value="dark">Dark</option>
       </select>
+      <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 size-3 text-copy-55" />
     </label>
   );
 }

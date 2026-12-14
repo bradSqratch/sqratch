@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import axios from "axios";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { learnerHomeSections } from "@/lib/learner-home-view";
+import { formatDuration } from "@/lib/format-duration";
+import { useLatestRequest } from "@/hooks/use-latest-request";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import Papa from "papaparse";
@@ -64,11 +66,12 @@ type DashboardSummary = {
   rewards?: { spendablePoints: number; href: string };
 };
 
-function formatPosition(totalSeconds: number) {
-  const seconds = Math.max(0, Math.floor(totalSeconds));
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
-}
+type StatsPeriod = "all" | "month";
+
+const STATS_PERIODS: Array<{ value: StatsPeriod; label: string }> = [
+  { value: "all", label: "All time" },
+  { value: "month", label: "Current month" },
+];
 
 // --------------------
 // Existing UI helpers (unchanged)
@@ -222,35 +225,50 @@ export default function DashboardPage() {
   const [allExperiencesError, setAllExperiencesError] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [campaignPeriod, setCampaignPeriod] = useState<StatsPeriod>("all");
+  const beginStatsRequest = useLatestRequest();
+  const beginSummaryRequest = useLatestRequest();
+  const pendingRefreshes = useRef(0);
 
   const role = session?.user?.role as Role | undefined;
 
   const fetchStats = useCallback(async () => {
+    // A newer request aborts this one, so a slow older response never overwrites newer data.
+    const request = beginStatsRequest();
     try {
       const currentMonthRes = await axios.get<{ data: DashboardStats }>(
         "/api/dashboard-stats?scope=current-month",
+        { signal: request.signal },
       );
       const allTimeRes = await axios.get<{ data: DashboardStats }>(
         "/api/dashboard-stats?scope=all",
+        { signal: request.signal },
       );
+      if (!request.isCurrent()) return;
 
       setCurrentMonthStats(currentMonthRes.data.data);
       setAllTimeStats(allTimeRes.data.data);
     } catch (err) {
+      if (axios.isCancel(err) || !request.isCurrent()) return;
       console.error("Failed to load dashboard stats", err);
       setErrorMsg("Failed to load admin analytics cards.");
     }
-  }, []);
+  }, [beginStatsRequest]);
 
   const fetchSummary = useCallback(async () => {
+    const request = beginSummaryRequest();
     try {
       const res = await axios.get<{ data: DashboardSummary }>(
         "/api/me/dashboard-summary",
+        { signal: request.signal },
       );
+      if (!request.isCurrent()) return;
       setSummary(res.data.data);
       setAllExperiences(null);
     } catch (err) {
+      if (axios.isCancel(err) || !request.isCurrent()) return;
       const responseData = axios.isAxiosError(err)
         ? (err.response?.data as { code?: string } | undefined)
         : undefined;
@@ -265,7 +283,22 @@ export default function DashboardPage() {
       console.error("Failed to load dashboard summary", err);
       setErrorMsg("Failed to load dashboard summary.");
     }
-  }, []);
+  }, [beginSummaryRequest]);
+
+  // Re-fetch without blanking the page: existing content stays visible while "Refreshing…" shows.
+  const refresh = useCallback(async () => {
+    pendingRefreshes.current += 1;
+    setRefreshing(true);
+    setErrorMsg(null);
+    try {
+      await Promise.allSettled(
+        role === "ADMIN" ? [fetchStats(), fetchSummary()] : [fetchSummary()],
+      );
+    } finally {
+      pendingRefreshes.current -= 1;
+      if (pendingRefreshes.current === 0) setRefreshing(false);
+    }
+  }, [role, fetchStats, fetchSummary]);
 
   const loadAllExperiences = useCallback(async () => {
     setAllExperiencesLoading(true);
@@ -305,16 +338,25 @@ export default function DashboardPage() {
       jobs.push(fetchStats());
     }
 
-    Promise.allSettled(jobs).finally(() => setLoading(false));
+    // A superseded run (effect re-ran) must not end the loading state early.
+    let active = true;
+    Promise.allSettled(jobs).finally(() => {
+      if (active) setLoading(false);
+    });
 
-    // Keep your refresh for ADMIN stats only
-    if (role === "ADMIN") {
-      const iv = setInterval(() => {
-        fetchStats();
-        fetchSummary();
-      }, 45_000);
-      return () => clearInterval(iv);
-    }
+    // Keep your refresh for ADMIN stats only. Overlapping requests are cancelled by the
+    // latest-request guards, so a slow response can never overwrite newer data.
+    const iv =
+      role === "ADMIN"
+        ? setInterval(() => {
+            void fetchStats();
+            void fetchSummary();
+          }, 45_000)
+        : null;
+    return () => {
+      active = false;
+      if (iv) clearInterval(iv);
+    };
   }, [status, session, router, role, fetchStats, fetchSummary]);
 
   const handleExport = () => {
@@ -377,7 +419,9 @@ export default function DashboardPage() {
     [commerceCard],
   );
 
-  if (loading) {
+  // Only the very first load blanks the page; later loads keep existing content visible.
+  // An admin renders from the stats, everyone else from the summary: wait for the one that matters.
+  if (loading && !(role === "ADMIN" ? allTimeStats && currentMonthStats : summary)) {
     return (
       <div className="flex items-center justify-center min-h-screen text-copy-80">
         <p>Loading dashboard...</p>
@@ -419,25 +463,28 @@ export default function DashboardPage() {
   // ADMIN: keep your existing cards, add unified cards below them
   // --------------------
   if (role === "ADMIN" && currentMonthStats && allTimeStats) {
+    const visibleCampaigns = (
+      campaignPeriod === "all" ? allTimeStats : currentMonthStats
+    ).campaignStats;
     return (
       <div className="min-h-screen p-8 space-y-10 text-ink">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-3xl font-semibold">Admin Dashboard</h1>
-          <div>
+          <div className="flex items-center gap-3">
+            {refreshing ? (
+              <span role="status" className="text-sm text-copy-65">
+                Refreshing…
+              </span>
+            ) : null}
             <Button
-              onClick={async () => {
-                setLoading(true);
-                setErrorMsg(null);
-                await Promise.allSettled([fetchStats(), fetchSummary()]);
-                setLoading(false);
-              }}
-              disabled={loading}
+              onClick={() => void refresh()}
+              disabled={refreshing}
               className="bg-[#3E93DE] text-white"
             >
-              {loading ? "Refreshing…" : "Refresh"}
+              {refreshing ? "Refreshing…" : "Refresh"}
             </Button>
             <Button
-              className="ml-4 bg-[--card-colour-1] text-ink"
+              className="bg-[--card-colour-1] text-ink"
               onClick={handleExport}
             >
               Export Reports
@@ -449,71 +496,7 @@ export default function DashboardPage() {
           <div className="text-sm text-red-700 dark:text-red-300">{errorMsg}</div>
         ) : null}
 
-        {/* All-Time Section (UNCHANGED) */}
-        <section>
-          <h2 className="text-2xl font-semibold mb-4">All Time Stats</h2>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            <StatCard
-              title="Total Redemptions"
-              value={allTimeStats.totalRedemptions}
-              colorVar="var(--card-colour-1)"
-            />
-            <StatCard
-              title="Active Campaigns"
-              value={allTimeStats.activeCampaigns}
-              colorVar="var(--card-colour-4)"
-            />
-          </div>
-
-          <div className="mt-8">
-            <h3 className="text-xl font-semibold mb-3">Campaign Breakdown</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              {allTimeStats.campaignStats.map((c) => (
-                <CampaignCard
-                  key={c.campaignId}
-                  c={c}
-                  colorVar="var(--card-colour-3)"
-                />
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Current Month Section (UNCHANGED) */}
-        <section>
-          <h2 className="text-2xl font-semibold mb-4">Current Month Stats</h2>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            <StatCard
-              title="Total Redemptions"
-              value={currentMonthStats.totalRedemptions}
-              colorVar="var(--card-colour-2)"
-            />
-            <StatCard
-              title="Active Campaigns"
-              value={currentMonthStats.activeCampaigns}
-              colorVar="var(--card-colour-4)"
-            />
-          </div>
-
-          <div className="mt-8">
-            <h3 className="text-xl font-semibold mb-3">
-              Current Month Campaign Breakdown
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              {currentMonthStats.campaignStats.map((c) => (
-                <CampaignCard
-                  key={`${c.campaignId}-month`}
-                  c={c}
-                  colorVar="var(--card-colour-3)"
-                />
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* NEW: Unified role cards BELOW existing cards */}
+        {/* Role overview leads the page */}
         {summary ? (
           <section className="pt-2">
             <h2 className="text-2xl font-semibold mb-4">Overview</h2>
@@ -538,6 +521,88 @@ export default function DashboardPage() {
             </div>
           </section>
         ) : null}
+
+        {/* All-Time Section */}
+        <section>
+          <h2 className="text-2xl font-semibold mb-4">All Time Stats</h2>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <StatCard
+              title="Total Redemptions"
+              value={allTimeStats.totalRedemptions}
+              colorVar="var(--card-colour-1)"
+            />
+            <StatCard
+              title="Active Campaigns"
+              value={allTimeStats.activeCampaigns}
+              colorVar="var(--card-colour-4)"
+            />
+          </div>
+        </section>
+
+        {/* Current Month Section */}
+        <section>
+          <h2 className="text-2xl font-semibold mb-4">Current Month Stats</h2>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <StatCard
+              title="Total Redemptions"
+              value={currentMonthStats.totalRedemptions}
+              colorVar="var(--card-colour-2)"
+            />
+            <StatCard
+              title="Active Campaigns"
+              value={currentMonthStats.activeCampaigns}
+              colorVar="var(--card-colour-4)"
+            />
+          </div>
+        </section>
+
+        {/* One campaign list; the period control picks which scope it shows */}
+        <section>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-2xl font-semibold">
+              Campaign breakdown{" "}
+              <span className="text-base font-normal text-copy-65">
+                ({campaignPeriod === "all" ? "All time" : "Current month"})
+              </span>
+            </h2>
+            <div role="group" aria-label="Campaign breakdown period" className="flex flex-wrap gap-2">
+              {STATS_PERIODS.map((option) => {
+                const selected = campaignPeriod === option.value;
+                return (
+                  <Button
+                    key={option.value}
+                    type="button"
+                    variant={selected ? "default" : "outline"}
+                    aria-pressed={selected}
+                    onClick={() => setCampaignPeriod(option.value)}
+                    className={
+                      selected
+                        ? "h-9 rounded-full px-4"
+                        : "h-9 rounded-full border-edge/15 bg-inset/20 px-4 text-ink hover:bg-glass-10"
+                    }
+                  >
+                    {option.label}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+          {visibleCampaigns.length === 0 ? (
+            <p className="text-sm text-copy-65">No campaigns to show for this period.</p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+              {visibleCampaigns.map((c) => (
+                <CampaignCard
+                  key={`${campaignPeriod}-${c.campaignId}`}
+                  c={c}
+                  colorVar="var(--card-colour-3)"
+                />
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     );
   }
@@ -550,17 +615,20 @@ export default function DashboardPage() {
       <div className="min-h-screen p-8 space-y-8 text-ink">
         <div className="flex items-center justify-between">
           <h1 className="text-3xl font-semibold">Dashboard</h1>
-          <Button
-            onClick={async () => {
-              setLoading(true);
-              setErrorMsg(null);
-              await Promise.allSettled([fetchSummary()]);
-              setLoading(false);
-            }}
-            className="bg-[#3E93DE] text-white"
-          >
-            Refresh
-          </Button>
+          <div className="flex items-center gap-3">
+            {refreshing ? (
+              <span role="status" className="text-sm text-copy-65">
+                Refreshing…
+              </span>
+            ) : null}
+            <Button
+              onClick={() => void refresh()}
+              disabled={refreshing}
+              className="bg-[#3E93DE] text-white"
+            >
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </Button>
+          </div>
         </div>
 
         {errorMsg ? (
@@ -633,7 +701,7 @@ export default function DashboardPage() {
                     <div className="text-sm font-semibold text-copy-75">Continue watching</div>
                     <div className="mt-1 text-lg font-medium text-ink">{summary.resume.lessonTitle}</div>
                     <div className="text-sm text-copy-60">
-                      {summary.resume.experienceTitle} · resumes at {formatPosition(summary.resume.lastPositionSeconds)}
+                      {summary.resume.experienceTitle} · resumes at {formatDuration(summary.resume.lastPositionSeconds)}
                     </div>
                   </div>
                   <Button asChild className="rounded-full">

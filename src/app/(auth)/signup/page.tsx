@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PasswordInput } from "@/components/auth/password-input";
 import CommonNavbar from "@/components/commonNavbar";
 import Link from "next/link";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -362,7 +363,7 @@ function SignupPageInner() {
                         onChange={(e) =>
                           setUser({ ...user, name: e.target.value })
                         }
-                        className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                        className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                       />
                     </div>
 
@@ -381,7 +382,7 @@ function SignupPageInner() {
                             email: e.target.value.toLowerCase(),
                           })
                         }
-                        className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                        className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                       />
                     </div>
 
@@ -389,16 +390,18 @@ function SignupPageInner() {
                       <Label htmlFor="password" className="pl-1 text-copy-70">
                         Password
                       </Label>
-                      <Input
+                      <PasswordInput
                         id="password"
-                        type="password"
                         autoComplete="new-password"
                         value={user.password}
                         onChange={(e) =>
                           setUser({ ...user, password: e.target.value })
                         }
-                        className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                        className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                       />
+                      <p className="mt-2 pl-1 text-xs text-copy-65">
+                        Use 8-72 characters with at least one letter and one number.
+                      </p>
                     </div>
                   </div>
                 </CardContent>
@@ -407,9 +410,9 @@ function SignupPageInner() {
                   <Button
                     type="submit"
                     disabled={buttonDisabled || loading}
-                    className="w-full rounded-full py-6 border border-edge bg-primary text-primary-foreground hover:scale-[1.01] active:scale-[0.99] transition"
+                    className="w-full rounded-full py-6 border border-edge bg-primary text-primary-foreground hover:scale-[1.01] active:scale-[0.99] transition focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    Signup
+                    {loading ? "Creating account…" : "Signup"}
                   </Button>
 
                   <Button
@@ -420,7 +423,7 @@ function SignupPageInner() {
                       setShowApplyCard(true);
                       setMessage(null);
                     }}
-                    className="w-full rounded-full border border-edge/15 bg-glass-5 text-ink hover:bg-glass-10"
+                    className="w-full rounded-full border border-edge/15 bg-glass-5 text-ink hover:bg-glass-10 focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     Apply as Creator or Brand
                   </Button>
@@ -509,7 +512,7 @@ function SignupPageInner() {
                               displayName: e.target.value,
                             }))
                           }
-                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
                       </div>
 
@@ -531,7 +534,7 @@ function SignupPageInner() {
                               email: e.target.value.toLowerCase(),
                             })
                           }
-                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
                       </div>
 
@@ -542,16 +545,18 @@ function SignupPageInner() {
                         >
                           Password
                         </Label>
-                        <Input
+                        <PasswordInput
                           id="creator-password"
-                          type="password"
                           autoComplete="new-password"
                           value={user.password}
                           onChange={(e) =>
                             setUser({ ...user, password: e.target.value })
                           }
-                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
+                        <p className="mt-2 pl-1 text-xs text-copy-65">
+                          Use 8-72 characters with at least one letter and one number.
+                        </p>
                       </div>
 
                       <div>
@@ -569,7 +574,7 @@ function SignupPageInner() {
                           onChange={(e) =>
                             setUser({ ...user, name: e.target.value })
                           }
-                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
                       </div>
 
@@ -585,7 +590,7 @@ function SignupPageInner() {
                               websiteOrSocial: e.target.value,
                             }))
                           }
-                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
                       </div>
 
@@ -601,7 +606,7 @@ function SignupPageInner() {
                               shortReason: e.target.value,
                             }))
                           }
-                          className="mt-2 min-h-27.5 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 min-h-27.5 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
                       </div>
                     </TabsContent>
@@ -617,7 +622,7 @@ function SignupPageInner() {
                               brandName: e.target.value,
                             }))
                           }
-                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
                       </div>
 
@@ -639,7 +644,7 @@ function SignupPageInner() {
                               email: e.target.value.toLowerCase(),
                             })
                           }
-                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
                       </div>
 
@@ -650,16 +655,18 @@ function SignupPageInner() {
                         >
                           Password
                         </Label>
-                        <Input
+                        <PasswordInput
                           id="brand-password"
-                          type="password"
                           autoComplete="new-password"
                           value={user.password}
                           onChange={(e) =>
                             setUser({ ...user, password: e.target.value })
                           }
-                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
+                        <p className="mt-2 pl-1 text-xs text-copy-65">
+                          Use 8-72 characters with at least one letter and one number.
+                        </p>
                       </div>
 
                       <div>
@@ -677,7 +684,7 @@ function SignupPageInner() {
                           onChange={(e) =>
                             setUser({ ...user, name: e.target.value })
                           }
-                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
                       </div>
 
@@ -691,7 +698,7 @@ function SignupPageInner() {
                               website: e.target.value,
                             }))
                           }
-                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
                       </div>
 
@@ -707,7 +714,7 @@ function SignupPageInner() {
                               shortGoal: e.target.value,
                             }))
                           }
-                          className="mt-2 min-h-27.5 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-40 focus-visible:ring-0 focus-visible:border-edge/25"
+                          className="mt-2 min-h-27.5 rounded-2xl border-edge/10 bg-inset/30 text-ink placeholder:text-copy-65 focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25"
                         />
                       </div>
                     </TabsContent>
@@ -718,9 +725,9 @@ function SignupPageInner() {
                   <Button
                     type="submit"
                     disabled={buttonDisabled || loading}
-                    className="w-full rounded-full py-6 border border-edge bg-primary text-primary-foreground hover:scale-[1.01] active:scale-[0.99] transition"
+                    className="w-full rounded-full py-6 border border-edge bg-primary text-primary-foreground hover:scale-[1.01] active:scale-[0.99] transition focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    Submit Application
+                    {loading ? "Submitting…" : "Submit Application"}
                   </Button>
 
                   <Button
@@ -731,7 +738,7 @@ function SignupPageInner() {
                       setRequestedRole(null);
                       setMessage(null);
                     }}
-                    className="w-full rounded-full border border-edge/15 bg-glass-5 text-ink hover:bg-glass-10"
+                    className="w-full rounded-full border border-edge/15 bg-glass-5 text-ink hover:bg-glass-10 focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     Back to Normal Signup
                   </Button>
@@ -749,7 +756,7 @@ function SignupPageInner() {
           )}
         </main>
 
-        <div className="pb-6 text-center text-copy-55">
+        <div className="pb-6 text-center text-copy-65">
           © {new Date().getFullYear()} SQRATCH. All rights reserved.
         </div>
       </div>

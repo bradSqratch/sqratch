@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Check, Copy, Mail, MapPin } from "lucide-react";
+import { Check, Copy, LifeBuoy, Mail, MapPin, Newspaper } from "lucide-react";
 
 // Single source of truth for SQRATCH contact details, shared by /contact and
 // /support. Each page supplies its own surrounding copy through props.
@@ -15,18 +15,20 @@ export const CONTACT_DETAILS = {
 
 type CopyKey = "support" | "press" | "address";
 
-const cardClass = "rounded-[20px] border border-edge/10 bg-inset/25 p-6";
+const focusRingClass =
+  "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+const cardClass = "rounded-[20px] border border-edge/15 bg-inset/25 p-6";
 const iconTileClass =
   "grid h-10 w-10 place-items-center rounded-xl bg-glass-5 ring-1 ring-edge/10";
-const eyebrowClass = "text-[14px] uppercase tracking-[0.25em] text-copy-50";
+const eyebrowClass = "text-[14px] uppercase tracking-[0.25em] text-copy-75";
 const emailRowClass =
   "mt-4 flex items-center justify-between gap-3 rounded-2xl border border-edge/10 bg-inset/30 px-4 py-3";
 const emailLinkClass =
-  "min-w-0 truncate text-[15px] text-copy-90 underline decoration-white/25 underline-offset-4 hover:decoration-white/70 sm:text-[16px]";
+  `min-w-0 truncate rounded-sm text-[15px] font-medium text-ink underline decoration-edge/30 underline-offset-4 hover:decoration-ink sm:text-[16px] ${focusRingClass}`;
 const pillButtonClass =
-  "shrink-0 inline-flex items-center gap-2 rounded-full border border-edge/15 bg-glass-5 px-3 py-1.5 text-[13px] text-copy-90 hover:bg-glass-10 transition";
+  `shrink-0 inline-flex items-center gap-2 rounded-full border border-edge/15 bg-glass-5 px-3 py-1.5 text-[13px] text-copy-90 hover:bg-glass-10 transition ${focusRingClass}`;
 const primaryLinkClass =
-  "inline-flex w-full items-center justify-center gap-2 rounded-full border border-edge bg-primary text-primary-foreground px-5 py-3 text-[15px] font-medium hover:scale-[1.01] active:scale-[0.99] transition";
+  `inline-flex w-full items-center justify-center gap-2 rounded-full border border-edge bg-primary text-primary-foreground px-5 py-3 text-[15px] font-medium hover:scale-[1.01] active:scale-[0.99] transition ${focusRingClass}`;
 
 export function ContactBlock({
   supportNote,
@@ -68,15 +70,17 @@ export function ContactBlock({
   const fullAddress = `${company}\n${addressLine1}\n${addressLine2}`;
 
   return (
-    <div className="grid gap-6 md:grid-cols-2">
-      <div className={cardClass}>
+    <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+      <div className={`${cardClass} border-t-2 border-t-primary/60`}>
         <div className="flex items-center gap-3">
           <div className={iconTileClass}>
-            <Mail className="h-5 w-5 text-copy-90" />
+            <LifeBuoy className="h-5 w-5 text-copy-90" aria-hidden="true" />
           </div>
-          <div>
+          <div className="min-w-0">
             <p className={eyebrowClass}>Support</p>
-            <h2 className="text-[20px] font-semibold text-ink">Product help</h2>
+            <h2 className="text-[20px] font-semibold text-ink">
+              Product help
+            </h2>
           </div>
         </div>
         <div className={emailRowClass}>
@@ -92,7 +96,7 @@ export function ContactBlock({
           </button>
         </div>
         {supportNote ? (
-          <p className="mt-3 text-[15px] leading-7 text-copy-65">{supportNote}</p>
+          <p className="mt-3 text-[15px] leading-7 text-copy-75">{supportNote}</p>
         ) : null}
         <div className="mt-5">
           <a
@@ -109,11 +113,13 @@ export function ContactBlock({
       <div className={cardClass}>
         <div className="flex items-center gap-3">
           <div className={iconTileClass}>
-            <Mail className="h-5 w-5 text-copy-90" />
+            <Newspaper className="h-5 w-5 text-copy-90" aria-hidden="true" />
           </div>
-          <div>
-            <p className={eyebrowClass}>Press inquiries</p>
-            <h2 className="text-[20px] font-semibold text-ink">Email</h2>
+          <div className="min-w-0">
+            <p className={eyebrowClass}>Press</p>
+            <h2 className="text-[20px] font-semibold text-ink">
+              Press and media
+            </h2>
           </div>
         </div>
         <div className={emailRowClass}>
@@ -129,7 +135,7 @@ export function ContactBlock({
           </button>
         </div>
         {pressNote ? (
-          <p className="mt-3 text-[15px] leading-7 text-copy-65">{pressNote}</p>
+          <p className="mt-3 text-[15px] leading-7 text-copy-75">{pressNote}</p>
         ) : null}
         <div className="mt-5">
           <a
@@ -154,7 +160,7 @@ export function ContactBlock({
               <h2 className="mt-1 text-[24px] font-semibold tracking-[-0.02em] text-ink">
                 {company}
               </h2>
-              <p className="mt-2 text-[17px] leading-relaxed text-copy-78">
+              <p className="mt-2 text-[17px] leading-relaxed text-copy-75">
                 {addressLine1}
                 <br />
                 {addressLine2}
@@ -165,7 +171,7 @@ export function ContactBlock({
             <button
               type="button"
               onClick={() => copyToClipboard(fullAddress, "address")}
-              className="inline-flex items-center gap-2 rounded-full border border-edge/15 bg-glass-5 px-4 py-2 text-[14px] text-copy-90 hover:bg-glass-10 transition"
+              className={`inline-flex items-center gap-2 rounded-full border border-edge/15 bg-glass-5 px-4 py-2 text-[14px] text-copy-90 hover:bg-glass-10 transition ${focusRingClass}`}
             >
               {copyLabel("address", "Copy address")}
             </button>
@@ -175,7 +181,7 @@ export function ContactBlock({
               )}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center justify-center rounded-full border border-edge/15 bg-glass-5 px-4 py-2 text-[14px] text-copy-90 hover:bg-glass-10 transition"
+              className={`inline-flex items-center justify-center rounded-full border border-edge/15 bg-glass-5 px-4 py-2 text-[14px] text-copy-90 hover:bg-glass-10 transition ${focusRingClass}`}
             >
               Open in Maps
             </a>

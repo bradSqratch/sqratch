@@ -20,6 +20,8 @@ type ExperienceItem = {
 
 type AttachedItem = ExperienceItem & { sortOrder: number | null };
 
+const EXPERIENCE_SEARCH_DEBOUNCE_MS = 250;
+
 type SponsorshipResponse = {
   campaign: {
     id: string;
@@ -82,6 +84,13 @@ function ExperienceCard({
           type="button"
           onClick={onToggle}
           disabled={saving}
+          aria-label={
+            saving
+              ? `Saving ${experience.title}`
+              : attached
+                ? `Detach experience: ${experience.title}`
+                : `Attach experience: ${experience.title}`
+          }
           variant={attached ? "destructive" : undefined}
           className={
             attached
@@ -104,6 +113,9 @@ export default function BrandCampaignExperiencesPage({
   const campaignId = params.id;
   const brandFetch = useBrandFetch();
   const [query, setQuery] = useState("");
+  // The query that actually drives requests. Trails `query` by the debounce
+  // interval so each pause in typing costs one request, not one per keystroke.
+  const [appliedQuery, setAppliedQuery] = useState("");
   const [data, setData] = useState<SponsorshipResponse | null>(null);
   const [discoverItems, setDiscoverItems] = useState<ExperienceItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -154,15 +166,22 @@ export default function BrandCampaignExperiencesPage({
     }
   }
 
+  // Debounced. The first render applies "" immediately (no delay on first paint).
   useEffect(() => {
-    void loadExperiences(campaignId, query);
-  }, [campaignId, query]);
+    const timer = setTimeout(() => setAppliedQuery(query), EXPERIENCE_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  // `requestSeq` inside loadExperiences discards any superseded response.
+  useEffect(() => {
+    void loadExperiences(campaignId, appliedQuery);
+  }, [campaignId, appliedQuery]);
 
   async function loadMore() {
     if (!nextCursor) return;
     setLoadingMore(true);
     try {
-      await loadExperiences(campaignId, query, nextCursor);
+      await loadExperiences(campaignId, appliedQuery, nextCursor);
     } finally {
       setLoadingMore(false);
     }
@@ -183,7 +202,7 @@ export default function BrandCampaignExperiencesPage({
           attach,
         }),
       });
-      await loadExperiences(campaignId, query);
+      await loadExperiences(campaignId, appliedQuery);
     } catch (saveError) {
       setError(
         getErrorMessage(saveError, "Failed to update campaign sponsorships."),
@@ -195,7 +214,7 @@ export default function BrandCampaignExperiencesPage({
 
   return (
     <BrandPageShell
-      title={data ? `${data.campaign.name} Sponsorships` : "Attach Experiences"}
+      title="Attach experiences"
       description="Attach or detach creator experiences for this campaign. An experience can belong to multiple campaigns."
     >
       {error && (
@@ -237,6 +256,8 @@ export default function BrandCampaignExperiencesPage({
             <h2 className="text-lg font-semibold">Find experiences to attach</h2>
             <PageCard>
               <Input
+                aria-label="Search published experiences"
+                type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search published experiences by title or slug"

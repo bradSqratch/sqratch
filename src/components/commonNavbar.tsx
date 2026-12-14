@@ -1,19 +1,33 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useSession } from "next-auth/react";
 import { SqratchLogo } from "@/components/brand/sqratch-logo";
 import { PublicThemeToggle } from "@/components/theme-select";
 
 export type CommonNavbarProps = {
   logoHref?: string;
-  showAdminLogin?: boolean;
   variant?: "dark" | "light";
 };
 
 export default function CommonNavbar({
   logoHref = "/",
-  showAdminLogin = false,
   variant = "dark",
 }: CommonNavbarProps) {
   const isLight = variant === "light";
+  const { data: session, status } = useSession();
+  const pathname = usePathname();
+  // The link would point at the page the viewer is already on (or bounce straight back).
+  const hideAuthLink = pathname === "/login" || pathname === "/approval-pending";
+  // One auth-aware link. Nothing is rendered while the session is resolving,
+  // so a signed-in viewer never sees a misleading "Sign in" flash.
+  const authLink =
+    status === "loading" || hideAuthLink
+      ? null
+      : session
+        ? { href: "/dashboard", label: "Dashboard" }
+        : { href: "/login", label: "Sign in" };
 
   return (
     <header
@@ -37,19 +51,19 @@ export default function CommonNavbar({
         </Link>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          {showAdminLogin && (
+          {authLink && (
             <Link
-              href="/login"
+              href={authLink.href}
               className={`inline-flex items-center justify-center rounded-full
                   border bg-transparent
                   h-8 px-3 text-[12px] sm:h-9 sm:px-4 sm:text-[13px] md:h-10 md:px-5 md:text-[14px]
-                  leading-none font-normal transition-colors whitespace-nowrap ${
+                  leading-none font-normal transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${
                     isLight
                       ? "border-black/20 text-black hover:bg-black hover:text-white"
                       : "border-edge text-ink hover:bg-primary hover:text-primary-foreground"
                   }`}
             >
-              Admin Login
+              {authLink.label}
             </Link>
           )}
           <PublicThemeToggle />
