@@ -1469,7 +1469,7 @@ describe("getValidAccessToken → CANONICAL credential authority + reverse mirro
     const result = await getValidAccessToken("brand-mirror-1", { tokenEndpoint });
 
     assert.equal(result.ok, false);
-    if (!result.ok) assert.equal(result.reason, "NEEDS_RECONNECT");
+    if (!result.ok) assert.equal(result.reason, "TEMPORARILY_UNAVAILABLE");
 
     assert.ok(ctx.secret !== null, "a transient failure must NEVER clear the credential");
     assert.notEqual(

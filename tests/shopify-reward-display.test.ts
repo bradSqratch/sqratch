@@ -75,7 +75,7 @@ test("public reward UI keeps insufficient-point offers visible, muted, and expla
   assert.match(source, /: offer\.displayLabel/);
 });
 
-test("experience shop mounts rewards before its zero-product state", () => {
+test("experience shop rewards sit outside every product state, so an empty or failed catalog cannot hide them", () => {
   const source = readFileSync(
     new URL("../src/components/experience/shop-client.tsx", import.meta.url),
     "utf8",
@@ -83,14 +83,13 @@ test("experience shop mounts rewards before its zero-product state", () => {
   const rewardCardIndex = source.indexOf(
     "<ShopifyShopRewardCard experienceSlug={experienceSlug} />",
   );
-  // PHASE 29 renamed the accumulated-list check from `productCount === 0`
-  // to `products.length === 0` when the client moved to server-side
-  // "Load more" pagination; the reward card's position relative to it is
-  // unchanged.
-  const zeroProductIndex = source.indexOf("{products.length === 0 ? (");
+  const productChainStart = source.indexOf("{shopLoading || !shopSettled ? (");
+  const marker = source.indexOf("{/* Points rewards are independent of products");
 
   assert.ok(rewardCardIndex >= 0);
-  assert.ok(zeroProductIndex > rewardCardIndex);
+  assert.ok(productChainStart >= 0 && marker > productChainStart && rewardCardIndex > marker);
+  // The product conditional is closed before the rewards disclosure begins.
+  assert.match(source.slice(productChainStart, marker), /\)\}\s*$/);
 });
 
 test("rewards API uses unlock context and the point-account balance", () => {

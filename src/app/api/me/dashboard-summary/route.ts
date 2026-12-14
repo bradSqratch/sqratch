@@ -7,7 +7,7 @@ import { normalizeUserRole } from "@/lib/admin-auth";
 import { resolveActiveBrandContext } from "@/lib/brand-context";
 import { loadCustomerHome } from "@/lib/customer-home";
 import { getCreatorOverviewCards } from "@/lib/creator-overview";
-import { loadSyncSummaries } from "@/lib/commerce/sync-summary";
+import { loadSyncSummaries, serializeSyncSummary } from "@/lib/commerce/sync-summary";
 import { getActiveCommerceConnectionAnyProvider, isConnectionUsable } from "@/lib/commerce/connection-service";
 
 function getStartOfLastDays(days: number) {
@@ -68,6 +68,7 @@ async function getBrandAdminCards(userId: string) {
       campaignsCount: 0,
       qrBatchCount: 0,
       productSyncStatus: "DISCONNECTED",
+      commerce: null,
       recentScans: 0,
     };
   }
@@ -107,24 +108,42 @@ async function getBrandAdminCards(userId: string) {
   // never a false "DISCONNECTED" merely because it isn't on Shopify.
   const commerceSummary = await getActiveCommerceConnectionAnyProvider(brand.id);
   const hasCommerceConnection = commerceSummary !== null && isConnectionUsable(commerceSummary);
-  const syncWindow = getStartOfLastDays(7);
-  // Judged by the last COMPLETED catalog sync in the run history. The connection's
-  // own `lastProductSyncAt` is also stamped by non-sync paths, so it can look fresh
-  // when no sync has finished.
-  const lastCompletedSyncAt =
-    hasCommerceConnection && commerceSummary
-      ? (await loadSyncSummaries(brand.id, [commerceSummary.id]).catch(() => null))?.get(commerceSummary.id)?.lastCompletedSyncAt ?? null
-      : null;
-  const productSyncStatus = !hasCommerceConnection
-    ? "DISCONNECTED"
-    : lastCompletedSyncAt && lastCompletedSyncAt >= syncWindow
-      ? "OK"
-      : "NEEDS_ATTENTION";
+  // The sync history is read for ANY real connection (not only a usable one), so a
+  // reconnect-required store still reports its last good update. A failed read is
+  // reported as "unavailable"; it is never turned into a problem with the store.
+  let syncHistory: "available" | "unavailable" = "available";
+  let syncSummary: ReturnType<typeof serializeSyncSummary> | null = null;
+  if (commerceSummary) {
+    try {
+      const summaries = await loadSyncSummaries(brand.id, [commerceSummary.id]);
+      syncSummary = serializeSyncSummary(summaries.get(commerceSummary.id));
+    } catch {
+      syncHistory = "unavailable";
+    }
+  }
+  // Kept for older clients. A catalog that is merely old is not "needs attention":
+  // only a connection that is not usable is.
+  const productSyncStatus = !hasCommerceConnection ? "DISCONNECTED" : "OK";
+
+  // The real stored status, so a connection that needs reconnecting is not shown as
+  // "disconnected", and the Overview, Store and Products pages agree.
+  const commerce = commerceSummary
+    ? {
+        provider: commerceSummary.provider,
+        status: commerceSummary.status,
+        lastCompletedSyncAt: syncSummary?.lastCompletedSyncAt ?? null,
+        syncHistory,
+        lastAttempt: syncSummary?.lastSyncAttempt
+          ? { status: syncSummary.lastSyncAttempt.status, stale: syncSummary.lastSyncAttempt.stale }
+          : null,
+      }
+    : null;
 
   return {
     campaignsCount,
     qrBatchCount,
     productSyncStatus,
+    commerce,
     recentScans,
   };
 }

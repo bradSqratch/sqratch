@@ -5,9 +5,15 @@ import axios from "axios";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { learnerHomeSections } from "@/lib/learner-home-view";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import Papa from "papaparse";
+import {
+  describeConnectionStatus,
+  type StatusConnectionState,
+  type StatusProvider,
+} from "@/lib/commerce/connection-status-view";
 
 // --------------------
 // Types (existing + new)
@@ -26,6 +32,14 @@ type DashboardStats = {
   totalRedemptions: number;
   activeCampaigns: number;
   campaignStats: CampaignStats[];
+};
+
+type CommerceCard = {
+  provider: StatusProvider;
+  status: StatusConnectionState;
+  lastCompletedSyncAt: string | null;
+  syncHistory: "available" | "unavailable";
+  lastAttempt: { status: string; stale?: boolean } | null;
 };
 
 type DashboardSummary = {
@@ -152,12 +166,6 @@ function CampaignCard({
 // --------------------
 // NEW: small reusable card
 // --------------------
-function formatStatusLabel(status?: string | number | null) {
-  if (!status) return "—";
-  const label = String(status).replace(/_/g, " ").toLowerCase();
-  return label.charAt(0).toUpperCase() + label.slice(1);
-}
-
 function SimpleOverviewCard({
   title,
   value,
@@ -346,6 +354,28 @@ export default function DashboardPage() {
   };
 
   const summaryCards = useMemo(() => summary?.cards ?? {}, [summary]);
+  const learner = learnerHomeSections({
+    hasResume: Boolean(summary?.resume),
+    unlockedExperienceCount: summary?.unlockedExperiencesTotal ?? summary?.unlockedExperiences?.length ?? 0,
+    recentActivityCount: summary?.recentActivity?.length ?? 0,
+  });
+  // `commerce` rides inside `cards` in the payload but is an object, not a scalar.
+  const commerceCard = useMemo(
+    () => (summary?.cards as { commerce?: CommerceCard | null } | undefined)?.commerce ?? null,
+    [summary],
+  );
+  const storeView = useMemo(
+    () =>
+      describeConnectionStatus({
+        load: "ok",
+        provider: commerceCard?.provider ?? null,
+        status: commerceCard?.status ?? null,
+        lastCompletedSyncAt: commerceCard?.lastCompletedSyncAt ?? null,
+        syncHistory: commerceCard?.syncHistory,
+        lastAttempt: commerceCard?.lastAttempt ?? null,
+      }),
+    [commerceCard],
+  );
 
   if (loading) {
     return (
@@ -491,6 +521,7 @@ export default function DashboardPage() {
               <SimpleOverviewCard
                 title="Approvals Pending"
                 value={summaryCards.approvalsPending ?? 0}
+                href="/dashboard/admin/approvals"
               />
               <SimpleOverviewCard
                 title="Total Brands"
@@ -501,7 +532,7 @@ export default function DashboardPage() {
                 value={summaryCards.totalCampaigns ?? 0}
               />
               <SimpleOverviewCard
-                title="Recent Scans"
+                title="Scans in the last 7 days"
                 value={summaryCards.recentScans ?? 0}
               />
             </div>
@@ -548,12 +579,17 @@ export default function DashboardPage() {
               value={summaryCards.qrBatchCount ?? 0}
             />
             <SimpleOverviewCard
-              title="Product Sync"
-              value={formatStatusLabel(summaryCards.productSyncStatus)}
-              hint="Shopify connection + catalog status"
+              title="Store"
+              value={storeView.label}
+              hint={[storeView.headline, storeView.detail].filter(Boolean).join(". ")}
+              href={
+                storeView.action?.kind === "reconnect" || storeView.action?.kind === "connect"
+                  ? storeView.action.href
+                  : "/dashboard/brand/products"
+              }
             />
             <SimpleOverviewCard
-              title="Recent Scans"
+              title="Scans in the last 7 days"
               value={summaryCards.recentScans ?? 0}
             />
           </div>
@@ -580,7 +616,11 @@ export default function DashboardPage() {
               value={summaryCards.unansweredQACount ?? 0}
               href="/dashboard/creator/qa"
             />
-            <SimpleOverviewCard title="Views" value={summaryCards.views ?? 0} />
+            <SimpleOverviewCard
+              title="All-time views"
+              value={summaryCards.views ?? 0}
+              hint="Includes your own visits. Analytics shows the last 30 days without them."
+            />
           </div>
         ) : null}
 
@@ -590,39 +630,47 @@ export default function DashboardPage() {
               <Card className="rounded-2xl border border-edge/10 bg-glass-5 backdrop-blur-xl">
                 <CardContent className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <div className="text-sm font-semibold text-copy-75">Continue where you left off</div>
+                    <div className="text-sm font-semibold text-copy-75">Continue watching</div>
                     <div className="mt-1 text-lg font-medium text-ink">{summary.resume.lessonTitle}</div>
                     <div className="text-sm text-copy-60">
                       {summary.resume.experienceTitle} · resumes at {formatPosition(summary.resume.lastPositionSeconds)}
                     </div>
                   </div>
                   <Button asChild className="rounded-full">
-                    <Link href={summary.resume.href}>Continue</Link>
+                    <Link href={summary.resume.href}>Resume</Link>
                   </Button>
                 </CardContent>
               </Card>
             ) : null}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <SimpleOverviewCard
-                title="Unlocked Campaigns"
-                value={summaryCards.unlockedCampaignsCount ?? 0}
-              />
-              <SimpleOverviewCard
-                title="Continue Watching"
-                value={summaryCards.continueWatchingLessonsCount ?? 0}
-              />
-              <Link
-                href={summary.rewards?.href ?? "/dashboard/points"}
-                className="rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge/40"
-              >
-                <SimpleOverviewCard
-                  title="Points (view rewards)"
-                  value={summary.rewards?.spendablePoints ?? 0}
-                />
-              </Link>
-            </div>
+            {learner.showFirstVisit ? (
+              <Card className="rounded-2xl border border-edge/10 bg-glass-5 backdrop-blur-xl">
+                <CardContent className="space-y-2 p-6">
+                  <div className="text-lg font-medium text-ink">Scan a SQRATCH sticker to unlock an experience</div>
+                  <p className="text-sm text-copy-60">
+                    Public courses are open to everyone; a sticker unlocks the full experience and earns points.
+                  </p>
+                  <p className="text-sm text-copy-60">
+                    Already used a code? Sign in with the account that scanned it, or{" "}
+                    <Link href="/support" className="underline underline-offset-4">
+                      get help
+                    </Link>
+                    .
+                  </p>
+                </CardContent>
+              </Card>
+            ) : null}
 
+            <Link
+              href={summary.rewards?.href ?? "/dashboard/points"}
+              className="inline-flex items-center gap-2 rounded-full border border-edge/10 bg-glass-5 px-4 py-2 text-sm text-copy-75 hover:bg-glass-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge/40"
+            >
+              <span className="font-medium tabular-nums text-ink">{summary.rewards?.spendablePoints ?? 0} points</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>View rewards</span>
+            </Link>
+
+            {learner.showExperiences ? (
             <Card className="rounded-2xl border border-edge/10 bg-glass-5 backdrop-blur-xl">
               <CardContent className="p-6">
                 <div className="text-sm font-semibold text-copy-75">Your experiences</div>
@@ -671,8 +719,10 @@ export default function DashboardPage() {
                 )}
               </CardContent>
             </Card>
+            ) : null}
 
-            {/* Recent activity list */}
+            {/* Recent activity list: hidden while empty */}
+            {learner.showActivity ? (
             <Card className="rounded-2xl border border-edge/10 bg-glass-5 backdrop-blur-xl">
               <CardContent className="p-6">
                 <div className="text-sm font-semibold text-copy-75">
@@ -714,6 +764,7 @@ export default function DashboardPage() {
                 </div>
               </CardContent>
             </Card>
+            ) : null}
           </>
         ) : null}
       </div>

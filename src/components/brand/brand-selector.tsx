@@ -83,26 +83,40 @@ export function BrandSelector() {
   const pendingBrandName = brands.find((brand) => brand.id === pendingBrandId)?.name;
 
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-edge/10 bg-glass-5 px-4 py-3">
-      <label htmlFor="active-brand" className="text-sm font-medium text-copy-70">
+    <div className="flex flex-col gap-2 rounded-2xl border border-edge/15 bg-glass-6 px-5 py-3 backdrop-blur-xl sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+      <label htmlFor="active-brand" className="text-xs font-medium text-copy-70">
         Active brand
       </label>
-      <select
-        id="active-brand"
-        value={activeBrandId}
-        disabled={saving}
-        onChange={(event) => requestSwitch(event.target.value)}
-        className="min-w-48 rounded-xl border border-edge/15 bg-inset/20 px-3 py-2 text-sm text-ink outline-none focus:border-edge/40"
-      >
-        <option value="" disabled>
-          Select a brand
-        </option>
-        {brands.map((brand) => (
-          <option key={brand.id} value={brand.id}>
-            {brand.name}
+      <div className="relative w-full sm:w-auto">
+        <select
+          id="active-brand"
+          value={activeBrandId}
+          disabled={saving}
+          onChange={(event) => requestSwitch(event.target.value)}
+          className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 sm:min-w-56"
+        >
+          <option value="" disabled>
+            Select a brand
           </option>
-        ))}
-      </select>
+          {brands.map((brand) => (
+            <option key={brand.id} value={brand.id}>
+              {brand.name}
+            </option>
+          ))}
+        </select>
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-copy-55"
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </div>
       {selectionRequired ? (
         <span className="text-xs text-amber-700 dark:text-amber-200">Choose a brand to continue.</span>
       ) : null}

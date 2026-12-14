@@ -18,6 +18,11 @@ import { LessonCheckpoint } from "@/components/experience/lesson-checkpoint";
 import type { ExperienceShellData } from "@/components/experience/types";
 import { Button } from "@/components/ui/button";
 import {
+  createLessonProgressSaver,
+  isRetryableSaveError,
+  type LessonSaveItem,
+} from "@/lib/lesson-progress-queue";
+import {
   lessonRewardLine,
   type ClaimStatus,
   type ParticipationPolicy,
@@ -155,6 +160,54 @@ async function loadYouTubeApi() {
   return (window as LessonWindow).YT;
 }
 
+type SavedLessonProgress = {
+  progress: {
+    lessonId: string;
+    lastPositionSeconds: number;
+    isCompleted: boolean;
+    updatedAt: string;
+  };
+};
+
+type LessonSaveEvent =
+  | { type: "saved"; item: LessonSaveItem; result: SavedLessonProgress }
+  | { type: "gave-up"; item: LessonSaveItem };
+
+const lessonSaveListeners = new Set<(event: LessonSaveEvent) => void>();
+
+// One queue for the whole page session, so a pending save outlives the lesson component that
+// requested it (the lesson route is a dynamic segment and remounts on every lesson change).
+const lessonSaver = createLessonProgressSaver<SavedLessonProgress>({
+  send: (item) =>
+    fetchJson<SavedLessonProgress>("/api/progress/lesson", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // The completion must survive the page being closed or navigated away right after the end.
+      keepalive: item.kind === "completed",
+      body: JSON.stringify({
+        lessonId: item.lessonId,
+        lastPositionSeconds: Math.floor(item.seconds),
+        isCompleted: item.isCompleted,
+        eventName: item.eventName,
+        progressPercent:
+          item.duration && item.duration > 0
+            ? Math.min(100, Math.round((item.seconds / item.duration) * 100))
+            : null,
+      }),
+    }),
+  isRetryable: isRetryableSaveError,
+  schedule: (run, delayMs) => {
+    window.setTimeout(run, delayMs);
+  },
+  onSaved: (item, result) => {
+    lessonSaveListeners.forEach((listener) => listener({ type: "saved", item, result }));
+  },
+  onGiveUp: (item, error) => {
+    console.error("Failed to save lesson progress:", error);
+    lessonSaveListeners.forEach((listener) => listener({ type: "gave-up", item }));
+  },
+});
+
 function extractYouTubeId(url: string) {
   try {
     const parsed = new URL(url);
@@ -195,8 +248,9 @@ export function ExperienceLessonClient({
   const playerId = useId();
   const startedSentRef = useRef(false);
   const completedSentRef = useRef(false);
+  const completionRequestedRef = useRef(false);
+  const lessonIdRef = useRef(lessonId);
   const lastProgressSentAtRef = useRef(0);
-  const submittingRef = useRef(false);
 
   const currentLessonProgress = progress?.lessonProgress[0] || null;
 
@@ -205,8 +259,17 @@ export function ExperienceLessonClient({
   }, [currentLessonProgress?.lastPositionSeconds]);
 
   useEffect(() => {
+    // Already credited: replays and later ticks need no completion request.
+    if (currentLessonProgress?.isCompleted && currentLessonProgress.lessonId === lessonId) {
+      completedSentRef.current = true;
+    }
+  }, [currentLessonProgress?.isCompleted, currentLessonProgress?.lessonId, lessonId]);
+
+  useEffect(() => {
     startedSentRef.current = false;
     completedSentRef.current = false;
+    completionRequestedRef.current = false;
+    lessonIdRef.current = lessonId;
     lastProgressSentAtRef.current = 0;
     resumePositionRef.current = 0;
 
@@ -285,60 +348,91 @@ export function ExperienceLessonClient({
     void loadProducts();
   }, [data?.canAccess, experienceSlug, lessonId]);
 
-  const sendProgress = useCallback(async (
+  // Applies save results for the lesson currently on screen. A result for a lesson the viewer has
+  // already left is ignored here, so a late response can never overwrite the new lesson's state.
+  useEffect(() => {
+    const listener = (event: LessonSaveEvent) => {
+      if (event.item.lessonId !== lessonIdRef.current) {
+        return;
+      }
+
+      if (event.type === "gave-up") {
+        // Allow the next near-end tick or end event to ask again.
+        if (event.item.kind === "completed") {
+          completionRequestedRef.current = false;
+        }
+        return;
+      }
+
+      if (event.item.kind === "completed") {
+        completedSentRef.current = true;
+      }
+
+      setProgress((previous) => ({
+        lessonProgress: [
+          {
+            lessonId: event.result.progress.lessonId,
+            lastPositionSeconds: event.result.progress.lastPositionSeconds,
+            isCompleted: event.result.progress.isCompleted,
+            updatedAt: event.result.progress.updatedAt,
+          },
+        ],
+        courseProgress: previous?.courseProgress || [],
+      }));
+    };
+
+    // A completion still queued behind another save, or waiting to retry, lives only in memory:
+    // send it as the page is hidden or closed.
+    const flushOnLeave = () => {
+      if (document.visibilityState === "hidden") {
+        lessonSaver.flush();
+      }
+    };
+
+    lessonSaveListeners.add(listener);
+    document.addEventListener("visibilitychange", flushOnLeave);
+    window.addEventListener("pagehide", lessonSaver.flush);
+    return () => {
+      lessonSaveListeners.delete(listener);
+      document.removeEventListener("visibilitychange", flushOnLeave);
+      window.removeEventListener("pagehide", lessonSaver.flush);
+    };
+  }, []);
+
+  // Saves go through one shared queue (see lesson-progress-queue.ts): nothing is dropped while
+  // another save is in flight, progress ticks coalesce, and a completion is retried a bounded
+  // number of times. The queue outlives this component, so a completion requested just before
+  // the viewer moves to another lesson is still delivered.
+  const sendProgress = useCallback((
     seconds: number,
     eventName: "lesson_started" | "lesson_progress" | "lesson_completed",
     isCompleted: boolean,
     duration?: number,
   ) => {
-    if (submittingRef.current) {
+    lessonSaver.enqueue({
+      lessonId,
+      kind:
+        eventName === "lesson_completed"
+          ? "completed"
+          : eventName === "lesson_started"
+            ? "started"
+            : "progress",
+      seconds,
+      duration,
+      eventName,
+      isCompleted,
+    });
+  }, [lessonId]);
+
+  // The completion is marked "sent" only when the server confirms the save (see the listener
+  // above); `completionRequestedRef` just stops the same finish from being queued repeatedly.
+  const requestCompletion = useCallback((seconds: number, duration: number) => {
+    if (completedSentRef.current || completionRequestedRef.current) {
       return;
     }
-
-    submittingRef.current = true;
-
-    try {
-      const progressResult = await fetchJson<{
-        progress: {
-          lessonId: string;
-          lastPositionSeconds: number;
-          isCompleted: boolean;
-          updatedAt: string;
-        };
-      }>("/api/progress/lesson", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          lessonId,
-          lastPositionSeconds: Math.floor(seconds),
-          isCompleted,
-          eventName,
-          progressPercent:
-            duration && duration > 0
-              ? Math.min(100, Math.round((seconds / duration) * 100))
-              : null,
-        }),
-      });
-
-      setProgress((previous) => ({
-        lessonProgress: [
-          {
-            lessonId: progressResult.progress.lessonId,
-            lastPositionSeconds: progressResult.progress.lastPositionSeconds,
-            isCompleted: progressResult.progress.isCompleted,
-            updatedAt: progressResult.progress.updatedAt,
-          },
-        ],
-        courseProgress: previous?.courseProgress || [],
-      }));
-    } catch (error) {
-      console.error("Failed to save lesson progress:", error);
-    } finally {
-      submittingRef.current = false;
-    }
-  }, [lessonId]);
+    completionRequestedRef.current = true;
+    sendProgress(seconds, "lesson_completed", true, duration);
+  }, [sendProgress]);
 
   const maybeSendProgress = useCallback((
     seconds: number,
@@ -354,19 +448,14 @@ export function ExperienceLessonClient({
     lastProgressSentAtRef.current = now;
 
     const percent = duration > 0 ? seconds / duration : 0;
-    const isCompleted = percent >= 0.95;
 
-    void sendProgress(
-      seconds,
-      isCompleted ? "lesson_completed" : "lesson_progress",
-      isCompleted,
-      duration,
-    );
-
-    if (isCompleted) {
-      completedSentRef.current = true;
+    if (percent >= 0.95) {
+      requestCompletion(seconds, duration);
+      return;
     }
-  }, [sendProgress]);
+
+    sendProgress(seconds, "lesson_progress", false, duration);
+  }, [requestCompletion, sendProgress]);
 
   function handleOpenProduct(product: LessonProductsResponse["items"][number]) {
     // Every item here is a `CampaignLessonProduct` (see the GET route this list
@@ -444,7 +533,7 @@ export function ExperienceLessonClient({
             if (event.data === playerState?.PLAYING) {
               if (!startedSentRef.current) {
                 startedSentRef.current = true;
-                void sendProgress(
+                sendProgress(
                   player.getCurrentTime(),
                   "lesson_started",
                   false,
@@ -473,18 +562,12 @@ export function ExperienceLessonClient({
               maybeSendProgress(currentTime, duration, true);
             }
 
-            if (event.data === playerState?.ENDED && !completedSentRef.current) {
+            if (event.data === playerState?.ENDED) {
               if (ytPollRef.current) {
                 window.clearInterval(ytPollRef.current);
                 ytPollRef.current = null;
               }
-              completedSentRef.current = true;
-              void sendProgress(
-                player.getDuration(),
-                "lesson_completed",
-                true,
-                player.getDuration(),
-              );
+              requestCompletion(player.getDuration(), player.getDuration());
             }
           },
         },
@@ -507,6 +590,7 @@ export function ExperienceLessonClient({
     lessonId,
     maybeSendProgress,
     playerId,
+    requestCompletion,
     sendProgress,
   ]);
 
@@ -556,8 +640,7 @@ export function ExperienceLessonClient({
         <GatePanel
           experience={data.experience}
           returnTo={`/x/${experienceSlug}/lessons/${lessonId}`}
-          title="This Lesson Is Locked"
-          description="Private lesson playback opens after you log in and unlock the linked campaign."
+          surface="lesson"
         />
       ) : (
         <div className="grid gap-6 xl:grid-cols-[1.25fr_0.75fr]">
@@ -594,7 +677,7 @@ export function ExperienceLessonClient({
                   onPlay={(event) => {
                     if (!startedSentRef.current) {
                       startedSentRef.current = true;
-                      void sendProgress(
+                      sendProgress(
                         event.currentTarget.currentTime,
                         "lesson_started",
                         false,
@@ -609,15 +692,8 @@ export function ExperienceLessonClient({
                     )
                   }
                   onEnded={(event) => {
-                    if (completedSentRef.current) {
-                      return;
-                    }
-
-                    completedSentRef.current = true;
-                    void sendProgress(
+                    requestCompletion(
                       event.currentTarget.duration,
-                      "lesson_completed",
-                      true,
                       event.currentTarget.duration,
                     );
                   }}

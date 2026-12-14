@@ -230,8 +230,7 @@ export function ExperienceQAClient({
         <GatePanel
           experience={data}
           returnTo={`/x/${data.slug}/qa`}
-          title="Q&A Is Locked"
-          description="Log in and unlock the linked campaign to submit questions and see creator answers."
+          surface="qa"
         />
       ) : (
         <div className="space-y-6">

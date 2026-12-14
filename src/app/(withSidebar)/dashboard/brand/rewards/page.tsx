@@ -5,16 +5,22 @@ import { useBrandFetch } from "@/components/brand/brand-fetch";
 
 import Image from "next/image";
 import { Commerce7BrandRewardsPanel } from "@/components/rewards/commerce7-brand-rewards";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Gift, Package, Pencil, Power, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronDown, Gift, Package, Pencil, Power, RefreshCw } from "lucide-react";
 import { BrandPageShell } from "@/components/brand/page-shell";
-import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
+import { RequestError, fetchJson, getErrorMessage } from "@/components/experience/client-utils";
+import {
+  describeConnectionStatus,
+  describeProviderOperationFailure,
+  PROVIDER_LABELS,
+  type OperationFailureView,
+  type StatusConnectionState,
+} from "@/lib/commerce/connection-status-view";
 import {
   formatRewardMoney,
   formatRewardPercentage,
 } from "@/lib/reward-formatting";
-import { PageCard } from "@/components/experience/experience-shell";
 import { snapshotOf, useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { ConfirmDestructive } from "@/components/confirm-destructive";
 import { Button } from "@/components/ui/button";
@@ -27,7 +33,7 @@ type ShopifyStatus = {
   name: string;
   slug: string;
   shopifyShopDomain: string | null;
-  shopifyConnectionStatus: "DISCONNECTED" | "CONNECTED" | "UNINSTALLED";
+  shopifyConnectionStatus: StatusConnectionState;
   hasShopifyAccessToken: boolean;
   shopifyLastProductSyncAt: string | null;
   shopifyCurrencyCode: string | null;
@@ -242,6 +248,11 @@ function ShopifyBrandRewardsPanel() {
   const { guard, dialog: discardDialog } = useDiscardGuard();
   const [loading, setLoading] = useState(true);
   const [loadingProducts, setLoadingProducts] = useState(false);
+  // Products are fetched only when the brand chooses specific products. A product
+  // failure is shown inside the picker and never touches the connection status.
+  const [productsRequested, setProductsRequested] = useState(false);
+  const [productsError, setProductsError] = useState<OperationFailureView | null>(null);
+  const [statusLoadFailed, setStatusLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [disablingId, setDisablingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -251,6 +262,15 @@ function ShopifyBrandRewardsPanel() {
     brand?.shopifyConnectionStatus === "CONNECTED" &&
     Boolean(brand.shopifyShopDomain) &&
     brand.hasShopifyAccessToken;
+  const statusView = describeConnectionStatus({
+    load: statusLoadFailed ? "error" : "ok",
+    provider: "SHOPIFY",
+    // CONNECTED without a usable credential is not usable: say so with the reconnect action.
+    status:
+      brand?.shopifyConnectionStatus === "CONNECTED" && !isConnected
+        ? "REQUIRES_RECONNECT"
+        : (brand?.shopifyConnectionStatus ?? null),
+  });
   useUnsavedChanges(snapshotOf(form) !== snapshotOf(savedForm));
   const selectedProductSet = useMemo(
     () => new Set(form.selectedProductGids),
@@ -293,10 +313,16 @@ function ShopifyBrandRewardsPanel() {
   async function loadPage() {
     setLoading(true);
     setError(null);
+    setStatusLoadFailed(false);
 
     try {
       const [status, offerData] = await Promise.all([
-        fetchJson<ShopifyStatus>("/api/brand/shopify/status"),
+        // A status failure must read "Status unavailable", not a generic page error
+        // and never a stale "Connected".
+        fetchJson<ShopifyStatus>("/api/brand/shopify/status").catch(() => {
+          setStatusLoadFailed(true);
+          return null;
+        }),
         fetchJson<RewardOffer[]>("/api/brand/rewards/offers"),
       ]);
       setBrand(status);
@@ -320,8 +346,9 @@ function ShopifyBrandRewardsPanel() {
   }
 
   async function loadProducts() {
+    setProductsRequested(true);
     setLoadingProducts(true);
-    setError(null);
+    setProductsError(null);
 
     try {
       const productData = await fetchJson<ShopifyProduct[]>(
@@ -329,8 +356,13 @@ function ShopifyBrandRewardsPanel() {
       );
       setProducts(productData);
     } catch (productError) {
-      setError(
-        getErrorMessage(productError, "Failed to load Shopify products."),
+      setProductsError(
+        describeProviderOperationFailure({
+          provider: "SHOPIFY",
+          httpStatus: productError instanceof RequestError ? productError.status : null,
+          code: productError instanceof RequestError ? productError.code : null,
+          storedStatus: brand?.shopifyConnectionStatus ?? null,
+        }),
       );
     } finally {
       setLoadingProducts(false);
@@ -341,11 +373,14 @@ function ShopifyBrandRewardsPanel() {
     void loadPage();
   }, []);
 
+  // Opening the page or the form never imports products. They load once, when
+  // the brand picks (or is already editing) a "selected products" offer.
   useEffect(() => {
-    if (isConnected && products.length === 0) {
+    if (form.appliesTo === "SPECIFIC_PRODUCTS" && isConnected && !productsRequested) {
       void loadProducts();
     }
-  }, [isConnected, products.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.appliesTo, isConnected, productsRequested]);
 
   function updateForm<K extends keyof OfferFormState>(
     key: K,
@@ -566,465 +601,76 @@ function ShopifyBrandRewardsPanel() {
   return (
     <>
       {discardDialog}
-      <PageCard>
-        {loading ? (
+      {loading ? (
+        <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-4 backdrop-blur-xl">
           <p className="text-sm text-copy-65">Loading rewards...</p>
-        ) : (
-          <div className="space-y-5">
-            <div className="grid gap-4 md:grid-cols-3">
-              <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
-                <p className="text-sm text-copy-55">Shopify status</p>
-                <p className="mt-2 text-2xl font-semibold">
-                  {isConnected
-                    ? "Connected"
-                    : brand?.shopifyConnectionStatus === "UNINSTALLED"
-                      ? "Uninstalled"
-                      : "Not connected"}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
-                <p className="text-sm text-copy-55">Shop domain</p>
-                <p className="mt-2 text-sm text-copy-80">
-                  {brand?.shopifyShopDomain || "Not set"}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
-                <p className="text-sm text-copy-55">Offers</p>
-                <p className="mt-2 text-2xl font-semibold">{offers.length}</p>
-              </div>
-            </div>
-
-            {!isConnected ? (
-              <div className="rounded-2xl border border-amber-300/20 bg-amber-300/10 p-4 text-sm text-amber-700 dark:text-amber-100">
-                Reconnect Shopify before creating or enabling reward offers.
-              </div>
-            ) : null}
-
-            {error ? <p className="text-sm text-red-700 dark:text-red-300">{error}</p> : null}
-            {message ? (
-              <p className="text-sm text-emerald-700 dark:text-emerald-300">{message}</p>
-            ) : null}
-          </div>
-        )}
-      </PageCard>
-
-      <PageCard>
-        <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
-          <div>
-            <h2 className="text-xl font-semibold">
-              {editingOfferId ? "Edit reward offer" : "Create reward offer"}
-            </h2>
-            <p className="mt-1 text-sm text-copy-55">
-              Codes are single-use globally and manually copied into Shopify
-              checkout. Active means enabled by Brand Admin; Claimable means
-              users can currently redeem it.
-            </p>
-          </div>
-          {editingOfferId ? (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={resetForm}
-              className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
-            >
-              Cancel edit
-            </Button>
-          ) : null}
         </div>
-
-        <div className="mt-6 grid gap-4 lg:grid-cols-2">
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Title</span>
-            <Input
-              value={form.title}
-              onChange={(event) => updateForm("title", event.target.value)}
-              placeholder="100 points = CAD $10 off"
-              className="border-edge/10 bg-inset/20 text-ink"
-            />
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Discount type</span>
-            <select
-              value={form.discountType}
-              onChange={(event) =>
-                updateForm(
-                  "discountType",
-                  event.target.value as OfferFormState["discountType"],
-                )
-              }
-              className="h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-            >
-              <option value="FIXED_AMOUNT">Fixed amount</option>
-              <option value="PERCENTAGE">Percentage</option>
-            </select>
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Currency</span>
-            <select
-              value={form.currencyCode}
-              disabled
-              className="h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-copy-50 cursor-not-allowed"
-            >
-              <option value="CAD">CAD</option>
-              <option value="USD">USD</option>
-              {form.currencyCode && form.currencyCode !== "CAD" && form.currencyCode !== "USD" && (
-                <option value={form.currencyCode}>{form.currencyCode}</option>
-              )}
-            </select>
-            <p className="text-xs text-copy-45 mt-1">
-              Fixed discounts use your Shopify store currency.
-            </p>
-          </label>
-
-          {editingNeedsCurrencyReview && brand?.shopifyCurrencyCode ? (
-            <div className="lg:col-span-2 rounded-2xl border border-amber-300/25 bg-amber-300/10 p-4 text-sm text-amber-700 dark:text-amber-100">
-              <p className="font-semibold">Needs currency review</p>
-              <p className="mt-1">
-                This reward was configured for {editingOffer?.currencyCode}, but
-                the connected Shopify store uses {brand.shopifyCurrencyCode}.
+      ) : (
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
+              <p className="text-sm text-copy-55">Shopify status</p>
+              <p className="mt-2 text-2xl font-semibold">
+                {statusView.label}
               </p>
-              {!form.currencyReviewAcknowledged ? (
+            </div>
+            <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
+              <p className="text-sm text-copy-55">Shop domain</p>
+              <p className="mt-2 truncate text-sm font-medium text-copy-85">
+                {brand?.shopifyShopDomain || "Not set"}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
+              <p className="text-sm text-copy-55">Offers</p>
+              <p className="mt-2 text-2xl font-semibold tabular-nums">{offers.length}</p>
+            </div>
+          </div>
+
+          {statusLoadFailed ? (
+            <div
+              role="note"
+              className="flex flex-col gap-3 rounded-2xl border border-amber-400/25 bg-amber-500/10 px-5 py-3.5 text-sm backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between"
+            >
+              <p className="text-amber-800 dark:text-amber-100">
+                {statusView.headline}. {statusView.detail}
+              </p>
+              {statusView.action?.kind === "retry" ? (
                 <Button
                   type="button"
-                  onClick={acknowledgeCurrencyChange}
-                  className="mt-3 rounded-full border border-amber-300/40 bg-amber-300/20 text-amber-50 hover:bg-amber-300/30"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadPage()}
+                  className="shrink-0 rounded-full border-amber-400/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-200"
                 >
-                  Use {brand.shopifyCurrencyCode} for this offer
+                  {statusView.action.label}
                 </Button>
-              ) : (
-                <p className="mt-3 text-emerald-700 dark:text-emerald-200">
-                  Currency set to {form.currencyCode}. Save this offer, then
-                  activate it in a separate step.
-                </p>
-              )}
-              <details className="mt-3 text-xs text-amber-700 dark:text-amber-200/80">
-                <summary className="cursor-pointer select-none">
-                  Why is this needed?
-                </summary>
-                <p className="mt-1">
-                  The amount has not been converted using an exchange rate.
-                  Review the {brand.shopifyCurrencyCode} amount before
-                  activating this offer.
-                </p>
-              </details>
-              {editingOffer && form.title.includes(editingOffer.currencyCode) ? (
-                <p className="mt-3 text-amber-700 dark:text-amber-200">
-                  The reward title still mentions {editingOffer.currencyCode}.
-                  Review the title before saving.
-                </p>
               ) : null}
             </div>
           ) : null}
 
-          {form.discountType === "FIXED_AMOUNT" ? (
-            <label className="space-y-2 text-sm text-copy-70">
-              <span>Discount amount</span>
-              <div className="relative flex items-center">
-                <Input
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={form.discountAmount}
-                  onChange={(event) =>
-                    updateForm("discountAmount", event.target.value)
-                  }
-                  placeholder="10.00"
-                  className="border-edge/10 bg-inset/20 text-ink pr-12 w-full"
-                />
-                <span className="absolute right-3 text-copy-45 text-sm pointer-events-none">{form.currencyCode}</span>
-              </div>
-            </label>
-          ) : (
-            <label className="space-y-2 text-sm text-copy-70">
-              <span>Discount percentage</span>
-              <div className="relative flex items-center">
-                <Input
-                  type="number"
-                  min="0.01"
-                  max="100"
-                  step="0.01"
-                  value={form.discountPercentage}
-                  onChange={(event) =>
-                    updateForm("discountPercentage", event.target.value)
-                  }
-                  placeholder="15"
-                  className="border-edge/10 bg-inset/20 text-ink pr-8 w-full"
-                />
-                <span className="absolute right-3 text-copy-45 text-sm pointer-events-none">%</span>
-              </div>
-            </label>
-          )}
-          {form.discountType === "FIXED_AMOUNT" && form.currencyCode !== "CAD" && form.currencyCode !== "USD" && (
-            <div className="rounded-2xl border border-red-300/20 bg-red-300/10 p-3 text-sm text-red-700 dark:text-red-200 lg:col-span-2">
-              Fixed rewards currently support CAD and USD stores only. Please choose Percentage discount type or connect a CAD/USD store.
+          {error ? (
+            <div className="rounded-2xl border border-red-400/25 bg-red-500/10 px-5 py-3.5 text-sm text-red-700 dark:text-red-200">
+              {error}
             </div>
-          )}
-          <label className="space-y-2 text-sm text-copy-70 lg:col-span-2">
-            <span>Description</span>
-            <Textarea
-              value={form.description}
-              onChange={(event) =>
-                updateForm("description", event.target.value)
-              }
-              placeholder="Reward details shown to users."
-              className="min-h-24 border-edge/10 bg-inset/20 text-ink"
-            />
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Points cost</span>
-            <Input
-              type="number"
-              min="1"
-              value={form.pointsCost}
-              onChange={(event) => updateForm("pointsCost", event.target.value)}
-              className="border-edge/10 bg-inset/20 text-ink"
-            />
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Claim starts at</span>
-            <Input
-              type="datetime-local"
-              value={form.claimStartsAt}
-              onChange={(event) =>
-                updateForm("claimStartsAt", event.target.value)
-              }
-              className="border-edge/10 bg-inset/20 text-ink"
-            />
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Claim ends at</span>
-            <Input
-              type="datetime-local"
-              value={form.claimEndsAt}
-              onChange={(event) => updateForm("claimEndsAt", event.target.value)}
-              className="border-edge/10 bg-inset/20 text-ink"
-            />
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Code valid days after claim</span>
-            <Input
-              type="number"
-              min="1"
-              max="365"
-              value={form.codeValidDays}
-              onChange={(event) =>
-                updateForm("codeValidDays", event.target.value)
-              }
-              className="border-edge/10 bg-inset/20 text-ink"
-            />
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Applies to</span>
-            <select
-              value={form.appliesTo}
-              onChange={(event) =>
-                updateForm(
-                  "appliesTo",
-                  event.target.value as OfferFormState["appliesTo"],
-                )
-              }
-              className="h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-            >
-              <option value="ALL_PRODUCTS">All products</option>
-              <option value="SPECIFIC_PRODUCTS">Selected products</option>
-            </select>
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Minimum subtotal</span>
-            <Input
-              type="number"
-              min="0"
-              step="0.01"
-              value={form.minimumSubtotal}
-              onChange={(event) =>
-                updateForm("minimumSubtotal", event.target.value)
-              }
-              placeholder="Optional"
-              className="border-edge/10 bg-inset/20 text-ink"
-            />
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Code prefix</span>
-            <Input
-              value={form.codePrefix}
-              onChange={(event) => updateForm("codePrefix", event.target.value)}
-              placeholder="SQRATCH"
-              className="border-edge/10 bg-inset/20 text-ink"
-            />
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Max total redemptions</span>
-            <Input
-              type="number"
-              min="1"
-              value={form.maxTotalRedemptions}
-              onChange={(event) =>
-                updateForm("maxTotalRedemptions", event.target.value)
-              }
-              placeholder="Optional"
-              className="border-edge/10 bg-inset/20 text-ink"
-            />
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Max redemptions per user</span>
-            <Input
-              type="number"
-              min="1"
-              value={form.maxRedemptionsPerUser}
-              onChange={(event) =>
-                updateForm("maxRedemptionsPerUser", event.target.value)
-              }
-              placeholder="Optional"
-              className="border-edge/10 bg-inset/20 text-ink"
-            />
-          </label>
-          <label className="flex items-center gap-3 rounded-2xl border border-edge/10 bg-inset/20 p-4 text-sm text-copy-70 lg:col-span-2">
-            <Checkbox
-              checked={form.isActive}
-              onCheckedChange={(checked) => updateForm("isActive", checked === true)}
-              disabled={(!isConnected && !form.isActive) || activeDisabledByCompatibility}
-              className="border-edge/30 data-[state=checked]:border-emerald-300 data-[state=checked]:bg-emerald-400"
-            />
-            <span>
-              Active offer
-              {activeDisabledByCompatibility ? (
-                <span className="mt-1 block text-xs text-copy-45">
-                  Save the compatibility fix above first, then come back and
-                  activate this offer in a separate step.
-                </span>
-              ) : null}
-            </span>
-          </label>
+          ) : null}
+          {message ? (
+            <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/10 px-5 py-3.5 text-sm text-emerald-700 dark:text-emerald-200">
+              {message}
+            </div>
+          ) : null}
         </div>
+      )}
 
-        {form.appliesTo === "SPECIFIC_PRODUCTS" ? (
-          <div className="mt-6 rounded-3xl border border-edge/10 bg-inset/20 p-4">
-            {editingNeedsProductReselection ? (
-              <div className="mb-4 rounded-2xl border border-amber-300/25 bg-amber-300/10 p-4 text-sm text-amber-700 dark:text-amber-100">
-                <p className="font-semibold">Product reselection required</p>
-                <p className="mt-1">
-                  {editingHasUnknownSource
-                    ? "The selected products belong to an unknown Shopify store."
-                    : "The selected products belong to a different Shopify store."}{" "}
-                  Select at least one product from the currently connected
-                  store below.
-                </p>
-                {editingOffer && editingOffer.products.length > 0 ? (
-                  <div className="mt-3">
-                    <p className="text-xs uppercase tracking-wide text-amber-700 dark:text-amber-200/70">
-                      Previous selections (unavailable)
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {editingOffer.products.map((product) => (
-                        <span
-                          key={product.shopifyProductGid}
-                          className="rounded-full border border-edge/10 bg-glass-5 px-3 py-1 text-xs text-copy-40 line-through"
-                        >
-                          {product.title || product.shopifyProductGid}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <div>
-                <h3 className="font-semibold">Selected Shopify products</h3>
-                <p className="mt-1 text-sm text-copy-55">
-                  Select products by Shopify product GID.
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void loadProducts()}
-                disabled={loadingProducts || !isConnected}
-                className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
-              >
-                <RefreshCw className="h-4 w-4" />
-                {loadingProducts ? "Loading..." : "Refresh products"}
-              </Button>
-            </div>
-
-            <div className="mt-4 grid max-h-[520px] gap-3 overflow-y-auto pr-1 lg:grid-cols-2">
-              {products.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-edge/10 p-4 text-sm text-copy-55">
-                  No Shopify products loaded.
-                </div>
-              ) : (
-                products.map((product) => (
-                  <label
-                    key={product.shopifyProductGid}
-                    className="flex cursor-pointer gap-4 rounded-2xl border border-edge/10 bg-card dark:bg-[#111528] p-3"
-                  >
-                    <Checkbox
-                      checked={selectedProductSet.has(product.shopifyProductGid)}
-                      onCheckedChange={(checked) =>
-                        toggleProduct(product, checked === true)
-                      }
-                      className="mt-1 border-edge/30 data-[state=checked]:border-emerald-300 data-[state=checked]:bg-emerald-400"
-                    />
-                    {product.imageUrl ? (
-                      <Image
-                        src={product.imageUrl}
-                        alt={product.title}
-                        width={64}
-                        height={64}
-                        className="h-16 w-16 rounded-xl object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-16 w-16 items-center justify-center rounded-xl bg-glass-8 text-copy-35">
-                        <Package className="h-5 w-5" />
-                      </div>
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">
-                        {product.title}
-                      </span>
-                      <span className="mt-1 block truncate text-xs text-copy-45">
-                        {product.shopifyProductGid}
-                      </span>
-                    </span>
-                  </label>
-                ))
-              )}
-            </div>
-          </div>
-        ) : null}
-
-        <div className="mt-6 flex flex-wrap gap-3">
-          <Button
-            type="button"
-            onClick={() => void saveOffer()}
-            disabled={
-              saving ||
-              (!isConnected && (!editingOfferId || form.isActive)) ||
-              saveDisabledByCompatibility
-            }
-            className="rounded-full border border-edge bg-primary text-primary-foreground hover:bg-primary/90"
-          >
-            <Gift className="h-4 w-4" />
-            {saving
-              ? "Saving..."
-              : editingOfferId
-                ? "Save reward offer"
-                : "Create reward offer"}
-          </Button>
-        </div>
-      </PageCard>
-
-      <PageCard>
-        <h2 className="text-xl font-semibold">Reward offers</h2>
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
+        <h2 className="text-lg font-semibold">Reward offers</h2>
         <p className="mt-1 text-sm text-copy-55">
-          Disable offers when they should no longer be claimable. Active means
+          Disable offers when they should no longer be claimable. Enabled means
           enabled by Brand Admin; Claimable means users can currently redeem it.
         </p>
 
-        <div className="mt-6 space-y-4">
+        <div className="mt-4 space-y-4">
           {offers.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-edge/10 bg-inset/20 p-5 text-sm text-copy-55">
+            <div className="rounded-xl border border-dashed border-edge/10 bg-inset/20 px-4 py-3.5 text-sm text-copy-55">
               No reward offers created yet.
             </div>
           ) : (
@@ -1147,19 +793,450 @@ function ShopifyBrandRewardsPanel() {
             ))
           )}
         </div>
-      </PageCard>
+      </div>
+
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
+        <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold">
+              {editingOfferId ? "Edit reward offer" : "Create reward offer"}
+            </h2>
+            <p className="mt-1 text-sm text-copy-55">
+              Codes are single-use globally and manually copied into Shopify
+              checkout. Enabled means you switched it on; Claimable means
+              users can currently redeem it.
+            </p>
+          </div>
+          {editingOfferId ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={resetForm}
+              className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+            >
+              Cancel edit
+            </Button>
+          ) : null}
+        </div>
+
+        <div className="mt-5 grid items-start gap-4 lg:grid-cols-2">
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Title</span>
+            <Input
+              value={form.title}
+              onChange={(event) => updateForm("title", event.target.value)}
+              placeholder="100 points = CAD $10 off"
+              className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Discount type</span>
+            <div className="relative">
+              <select
+                value={form.discountType}
+                onChange={(event) =>
+                  updateForm(
+                    "discountType",
+                    event.target.value as OfferFormState["discountType"],
+                  )
+                }
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="FIXED_AMOUNT">Fixed amount</option>
+                <option value="PERCENTAGE">Percentage</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
+          </label>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Currency</span>
+            <div className="relative">
+              <select
+                value={form.currencyCode}
+                disabled
+                className="block h-9 w-full cursor-not-allowed appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-copy-50"
+              >
+                <option value="CAD">CAD</option>
+                <option value="USD">USD</option>
+                {form.currencyCode && form.currencyCode !== "CAD" && form.currencyCode !== "USD" && (
+                  <option value={form.currencyCode}>{form.currencyCode}</option>
+                )}
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-40" />
+            </div>
+            <p className="text-xs text-copy-45">
+              Fixed discounts use your Shopify store currency.
+            </p>
+          </label>
+
+          {editingNeedsCurrencyReview && brand?.shopifyCurrencyCode ? (
+            <div className="lg:col-span-2 rounded-2xl border border-amber-300/25 bg-amber-300/10 p-4 text-sm text-amber-700 dark:text-amber-100">
+              <p className="font-semibold">Needs currency review</p>
+              <p className="mt-1">
+                This reward was configured for {editingOffer?.currencyCode}, but
+                the connected Shopify store uses {brand.shopifyCurrencyCode}.
+              </p>
+              {!form.currencyReviewAcknowledged ? (
+                <Button
+                  type="button"
+                  onClick={acknowledgeCurrencyChange}
+                  className="mt-3 rounded-full border border-amber-300/40 bg-amber-300/20 text-amber-50 hover:bg-amber-300/30"
+                >
+                  Use {brand.shopifyCurrencyCode} for this offer
+                </Button>
+              ) : (
+                <p className="mt-3 text-emerald-700 dark:text-emerald-200">
+                  Currency set to {form.currencyCode}. Save this offer, then
+                  activate it in a separate step.
+                </p>
+              )}
+              <details className="mt-3 text-xs text-amber-700 dark:text-amber-200/80">
+                <summary className="cursor-pointer select-none">
+                  Why is this needed?
+                </summary>
+                <p className="mt-1">
+                  The amount has not been converted using an exchange rate.
+                  Review the {brand.shopifyCurrencyCode} amount before
+                  activating this offer.
+                </p>
+              </details>
+              {editingOffer && form.title.includes(editingOffer.currencyCode) ? (
+                <p className="mt-3 text-amber-700 dark:text-amber-200">
+                  The reward title still mentions {editingOffer.currencyCode}.
+                  Review the title before saving.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {form.discountType === "FIXED_AMOUNT" ? (
+            <label className="block space-y-1.5">
+              <span className="block text-xs font-medium text-copy-70">Discount amount</span>
+              <div className="relative flex items-center">
+                <Input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={form.discountAmount}
+                  onChange={(event) =>
+                    updateForm("discountAmount", event.target.value)
+                  }
+                  placeholder="10.00"
+                  className="h-9 w-full rounded-lg border-edge/15 bg-inset/20 pr-12 text-ink"
+                />
+                <span className="pointer-events-none absolute right-3 text-xs text-copy-45">{form.currencyCode}</span>
+              </div>
+            </label>
+          ) : (
+            <label className="block space-y-1.5">
+              <span className="block text-xs font-medium text-copy-70">Discount percentage</span>
+              <div className="relative flex items-center">
+                <Input
+                  type="number"
+                  min="0.01"
+                  max="100"
+                  step="0.01"
+                  value={form.discountPercentage}
+                  onChange={(event) =>
+                    updateForm("discountPercentage", event.target.value)
+                  }
+                  placeholder="15"
+                  className="h-9 w-full rounded-lg border-edge/15 bg-inset/20 pr-8 text-ink"
+                />
+                <span className="pointer-events-none absolute right-3 text-xs text-copy-45">%</span>
+              </div>
+            </label>
+          )}
+          {form.discountType === "FIXED_AMOUNT" && form.currencyCode !== "CAD" && form.currencyCode !== "USD" && (
+            <div className="rounded-2xl border border-red-300/20 bg-red-300/10 p-3 text-sm text-red-700 dark:text-red-200 lg:col-span-2">
+              Fixed rewards currently support CAD and USD stores only. Please choose Percentage discount type or connect a CAD/USD store.
+            </div>
+          )}
+          <label className="block space-y-1.5 lg:col-span-2">
+            <span className="block text-xs font-medium text-copy-70">Description</span>
+            <Textarea
+              value={form.description}
+              onChange={(event) =>
+                updateForm("description", event.target.value)
+              }
+              placeholder="Reward details shown to users."
+              className="min-h-24 rounded-lg border-edge/15 bg-inset/20 text-ink"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Points cost</span>
+            <Input
+              type="number"
+              min="1"
+              value={form.pointsCost}
+              onChange={(event) => updateForm("pointsCost", event.target.value)}
+              className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Claim starts at</span>
+            <input
+              type="datetime-local"
+              value={form.claimStartsAt}
+              onChange={(event) =>
+                updateForm("claimStartsAt", event.target.value)
+              }
+              className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Claim ends at</span>
+            <input
+              type="datetime-local"
+              value={form.claimEndsAt}
+              onChange={(event) => updateForm("claimEndsAt", event.target.value)}
+              className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Code valid days after claim</span>
+            <Input
+              type="number"
+              min="1"
+              max="365"
+              value={form.codeValidDays}
+              onChange={(event) =>
+                updateForm("codeValidDays", event.target.value)
+              }
+              className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Applies to</span>
+            <div className="relative">
+              <select
+                value={form.appliesTo}
+                onChange={(event) =>
+                  updateForm(
+                    "appliesTo",
+                    event.target.value as OfferFormState["appliesTo"],
+                  )
+                }
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="ALL_PRODUCTS">All products</option>
+                <option value="SPECIFIC_PRODUCTS">Selected products</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
+          </label>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Minimum subtotal</span>
+            <Input
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.minimumSubtotal}
+              onChange={(event) =>
+                updateForm("minimumSubtotal", event.target.value)
+              }
+              placeholder="Optional"
+              className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Code prefix</span>
+            <Input
+              value={form.codePrefix}
+              onChange={(event) => updateForm("codePrefix", event.target.value)}
+              placeholder="SQRATCH"
+              className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Max total redemptions</span>
+            <Input
+              type="number"
+              min="1"
+              value={form.maxTotalRedemptions}
+              onChange={(event) =>
+                updateForm("maxTotalRedemptions", event.target.value)
+              }
+              placeholder="Optional"
+              className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Max redemptions per user</span>
+            <Input
+              type="number"
+              min="1"
+              value={form.maxRedemptionsPerUser}
+              onChange={(event) =>
+                updateForm("maxRedemptionsPerUser", event.target.value)
+              }
+              placeholder="Optional"
+              className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
+            />
+          </label>
+          <label className="flex items-center gap-3 rounded-2xl border border-edge/10 bg-inset/20 p-4 text-sm text-copy-70 lg:col-span-2">
+            <Checkbox
+              checked={form.isActive}
+              onCheckedChange={(checked) => updateForm("isActive", checked === true)}
+              disabled={(!isConnected && !form.isActive) || activeDisabledByCompatibility}
+              className="border-edge/30 data-[state=checked]:border-emerald-300 data-[state=checked]:bg-emerald-400"
+            />
+            <span>
+              Active offer
+              {activeDisabledByCompatibility ? (
+                <span className="mt-1 block text-xs text-copy-45">
+                  Save the compatibility fix above first, then come back and
+                  activate this offer in a separate step.
+                </span>
+              ) : null}
+            </span>
+          </label>
+        </div>
+
+        {form.appliesTo === "SPECIFIC_PRODUCTS" ? (
+          <div className="mt-6 rounded-3xl border border-edge/10 bg-inset/20 p-4">
+            {editingNeedsProductReselection ? (
+              <div className="mb-4 rounded-2xl border border-amber-300/25 bg-amber-300/10 p-4 text-sm text-amber-700 dark:text-amber-100">
+                <p className="font-semibold">Product reselection required</p>
+                <p className="mt-1">
+                  {editingHasUnknownSource
+                    ? "The selected products belong to an unknown Shopify store."
+                    : "The selected products belong to a different Shopify store."}{" "}
+                  Select at least one product from the currently connected
+                  store below.
+                </p>
+                {editingOffer && editingOffer.products.length > 0 ? (
+                  <div className="mt-3">
+                    <p className="text-xs uppercase tracking-wide text-amber-700 dark:text-amber-200/70">
+                      Previous selections (unavailable)
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {editingOffer.products.map((product) => (
+                        <span
+                          key={product.shopifyProductGid}
+                          className="rounded-full border border-edge/10 bg-glass-5 px-3 py-1 text-xs text-copy-40 line-through"
+                        >
+                          {product.title || product.shopifyProductGid}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div>
+                <h3 className="font-semibold">Selected Shopify products</h3>
+                <p className="mt-1 text-sm text-copy-55">
+                  Select products by Shopify product GID.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void loadProducts()}
+                disabled={loadingProducts || !isConnected}
+                className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+              >
+                <RefreshCw className="h-4 w-4" />
+                {loadingProducts ? "Loading..." : "Refresh products"}
+              </Button>
+            </div>
+
+            {productsError ? (
+              <div role="alert" className="mt-4 rounded-2xl border border-amber-300/20 bg-amber-300/10 p-4 text-sm text-amber-700 dark:text-amber-100">
+                <p>{productsError.message}</p>
+                {productsError.reconnect ? (
+                  <a className="mt-2 inline-block underline" href={productsError.reconnect.href}>
+                    {productsError.reconnect.label}
+                  </a>
+                ) : null}
+                {productsError.retry ? (
+                  <button type="button" className="mt-2 inline-block underline" onClick={() => void loadProducts()} disabled={loadingProducts}>
+                    Try again
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="mt-4 grid max-h-[520px] gap-3 overflow-y-auto pr-1 lg:grid-cols-2">
+              {products.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-edge/10 p-4 text-sm text-copy-55">
+                  No Shopify products loaded.
+                </div>
+              ) : (
+                products.map((product) => (
+                  <label
+                    key={product.shopifyProductGid}
+                    className="flex cursor-pointer gap-4 rounded-2xl border border-edge/10 bg-card dark:bg-[#111528] p-3"
+                  >
+                    <Checkbox
+                      checked={selectedProductSet.has(product.shopifyProductGid)}
+                      onCheckedChange={(checked) =>
+                        toggleProduct(product, checked === true)
+                      }
+                      className="mt-1 border-edge/30 data-[state=checked]:border-emerald-300 data-[state=checked]:bg-emerald-400"
+                    />
+                    {product.imageUrl ? (
+                      <Image
+                        src={product.imageUrl}
+                        alt={product.title}
+                        width={64}
+                        height={64}
+                        className="h-16 w-16 rounded-xl object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-16 w-16 items-center justify-center rounded-xl bg-glass-8 text-copy-35">
+                        <Package className="h-5 w-5" />
+                      </div>
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">
+                        {product.title}
+                      </span>
+                      <span className="mt-1 block truncate text-xs text-copy-45">
+                        {product.shopifyProductGid}
+                      </span>
+                    </span>
+                  </label>
+                ))
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Button
+            type="button"
+            onClick={() => void saveOffer()}
+            disabled={
+              saving ||
+              (!isConnected && (!editingOfferId || form.isActive)) ||
+              saveDisabledByCompatibility
+            }
+            className="rounded-full border border-edge bg-primary text-primary-foreground hover:bg-primary/90"
+          >
+            <Gift className="h-4 w-4" />
+            {saving
+              ? "Saving..."
+              : editingOfferId
+                ? "Save reward offer"
+                : "Create reward offer"}
+          </Button>
+        </div>
+      </div>
     </>
   );
 }
 
 type ProviderKey = "SHOPIFY" | "COMMERCE7";
 type ProviderPresence = { provider: ProviderKey; offerCount: number; claimCount: number; visible: boolean; connection: { status: string; displayName: string; usable: boolean } | null };
-const PROVIDER_LABEL: Record<ProviderKey, string> = { SHOPIFY: "Shopify", COMMERCE7: "Commerce7" };
+const PROVIDER_LABEL: Record<ProviderKey, string> = PROVIDER_LABELS;
 const PROVIDER_DESCRIPTION: Record<ProviderKey, string> = {
   SHOPIFY: "Create Shopify discount offers that customers can claim with SQRATCH points.",
   COMMERCE7: "Create Commerce7 rewards that customers can claim with SQRATCH points.",
 };
-const RECONNECT_HREF: Record<ProviderKey, string> = { SHOPIFY: "/dashboard/brand/shopify", COMMERCE7: "/dashboard/brand/commerce" };
 const asProvider = (value: string | null): ProviderKey | null => (value === "SHOPIFY" || value === "COMMERCE7" ? value : null);
 
 function RewardsWorkspace() {
@@ -1167,13 +1244,22 @@ function RewardsWorkspace() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [presence, setPresence] = useState<ProviderPresence[] | null>(null);
-  useEffect(() => {
-    // Read once per visit. The workspace never re-reads this to move the Brand between providers.
+  const [presenceFailed, setPresenceFailed] = useState(false);
+  const loadPresence = useCallback(() => {
+    setPresenceFailed(false);
+    // Read once per visit (Retry re-reads). The workspace never re-reads this to move the Brand between providers.
     void fetchJson<{ providers: ProviderPresence[] }>("/api/brand/rewards/providers")
       .then((value) => setPresence(value.providers))
-      // Never hide a workspace because the check failed: offer both and let the Brand choose.
-      .catch(() => setPresence((["SHOPIFY", "COMMERCE7"] as const).map((provider) => ({ provider, offerCount: 0, claimCount: 0, visible: true, connection: { status: "UNKNOWN", displayName: "", usable: true } }))));
+      // Never hide a workspace because the check failed: offer both and let the Brand choose,
+      // but say plainly that the connection status is unknown instead of pretending it is usable.
+      .catch(() => {
+        setPresenceFailed(true);
+        setPresence((["SHOPIFY", "COMMERCE7"] as const).map((provider) => ({ provider, offerCount: 0, claimCount: 0, visible: true, connection: null })));
+      });
   }, []);
+  useEffect(() => {
+    loadPresence();
+  }, [loadPresence]);
   if (!presence) return <p className="p-6" role="status">Loading rewards…</p>;
 
   const available = presence.filter((entry) => entry.visible).map((entry) => entry.provider);
@@ -1183,6 +1269,14 @@ function RewardsWorkspace() {
   const selected: ProviderKey = requested ?? available[0] ?? "SHOPIFY";
   const tabs = (["SHOPIFY", "COMMERCE7"] as const).filter((provider) => available.includes(provider) || provider === selected);
   const current = presence.find((entry) => entry.provider === selected) ?? null;
+  const statusView = describeConnectionStatus({
+    load: presenceFailed ? "error" : "ok",
+    provider: selected,
+    status:
+      current?.connection?.status === "CONNECTED" && !current.connection.usable
+        ? "REQUIRES_RECONNECT"
+        : ((current?.connection?.status as StatusConnectionState | undefined) ?? null),
+  });
   const select = (provider: ProviderKey) => {
     const params = new URLSearchParams(searchParams.toString());
     params.set("provider", provider);
@@ -1206,18 +1300,50 @@ function RewardsWorkspace() {
                 className={`rounded-full border px-4 py-2 text-sm ${provider === selected ? "border-edge/40 bg-glass-10 font-semibold" : "border-edge/10 bg-transparent text-copy-65"}`}
               >
                 {PROVIDER_LABEL[provider]}
-                {entry && !usable ? <span className="ml-2 text-xs text-amber-700 dark:text-amber-200">not connected</span> : null}
+                {entry && !usable && !presenceFailed ? <span className="ml-2 text-xs text-amber-700 dark:text-amber-200">not connected</span> : null}
               </button>
             );
           })}
         </div>
       )}
-      {current && !current.connection?.usable && (
-        <div role="note" className="rounded-2xl border border-amber-300/20 bg-amber-300/10 p-4 text-sm text-amber-700 dark:text-amber-100">
-          <p>
-            {PROVIDER_LABEL[selected]} is {current.connection ? "not currently connected" : "not connected"}. Past offers and claims stay visible here as read-only history; rewards cannot be created or enabled until it is reconnected.
-          </p>
-          <a className="mt-2 inline-block underline" href={RECONNECT_HREF[selected]}>Reconnect {PROVIDER_LABEL[selected]}</a>
+      {(presenceFailed || (current && !current.connection?.usable)) && (
+        <div
+          role="note"
+          className="rounded-2xl border border-amber-400/25 bg-amber-500/10 px-5 py-3.5 text-sm backdrop-blur-xl"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-300" />
+              <p className="min-w-0 leading-snug text-amber-800 dark:text-amber-100">
+                <span className="font-medium">{statusView.headline}.</span>{" "}
+                <span className="text-amber-700/90 dark:text-amber-100/80">
+                  {statusView.kind === "unavailable"
+                    ? statusView.detail
+                    : "Past offers and claims stay visible here as read-only history; rewards can't be created or enabled until this is resolved."}
+                </span>
+              </p>
+            </div>
+            {statusView.action?.kind === "retry" ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={loadPresence}
+                className="shrink-0 rounded-full border-amber-400/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-200"
+              >
+                {statusView.action.label}
+              </Button>
+            ) : statusView.action && "href" in statusView.action ? (
+              <Button
+                asChild
+                size="sm"
+                variant="outline"
+                className="shrink-0 rounded-full border-amber-400/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-200"
+              >
+                <a href={statusView.action.href}>{statusView.action.label}</a>
+              </Button>
+            ) : null}
+          </div>
         </div>
       )}
       {selected === "COMMERCE7" ? <Commerce7BrandRewardsPanel key="COMMERCE7" /> : <ShopifyBrandRewardsPanel key="SHOPIFY" />}

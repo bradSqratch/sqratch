@@ -21,7 +21,7 @@ import {
   SidebarHeader,
 } from "@/components/ui/sidebar";
 import { NavUser } from "@/components/nav-user";
-import { getNavSet, type NavItem, type NavRole } from "@/lib/dashboard-nav";
+import { activeChildUrl, getNavSet, type NavItem, type NavRole } from "@/lib/dashboard-nav";
 import { toast } from "sonner";
 
 function isItemActive(pathname: string, url: string) {
@@ -48,7 +48,12 @@ function Section({
       <SidebarGroupContent>
         <SidebarMenu className="space-y-1">
           {items.map((item) => {
-            const isActive = isItemActive(pathname, item.url);
+            const isActive =
+              isItemActive(pathname, item.url) ||
+              (item.alsoActiveFor ?? []).some((url) => isItemActive(pathname, url));
+            const currentChildUrl = item.children?.length
+              ? activeChildUrl(pathname, item.children)
+              : null;
 
             return (
               <SidebarMenuItem key={item.title}>
@@ -73,7 +78,7 @@ function Section({
                 {item.children?.length ? (
                   <SidebarMenuSub>
                     {item.children.map((child) => {
-                      const childActive = isItemActive(pathname, child.url);
+                      const childActive = child.url === currentChildUrl;
                       return (
                         <SidebarMenuSubItem key={child.title}>
                           <SidebarMenuSubButton asChild isActive={childActive}>

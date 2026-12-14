@@ -18,6 +18,7 @@ import {
   type ExperienceTab,
 } from "@/components/experience/experience-tabs";
 import type { ExperienceShellData } from "@/components/experience/types";
+import { resolveExperienceGate, type GateSurface } from "@/lib/experience-gate-copy";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { appendCampaignEntryToken } from "@/lib/experience-entry-url";
@@ -149,7 +150,9 @@ export function ExperienceShell({
                       </p>
                       <p>
                         {experience.hasUnlockedCampaign
-                          ? "Campaign unlocked"
+                          ? experience.isLoggedIn
+                            ? "Campaign unlocked"
+                            : "Campaign unlocked on this device"
                           : "Campaign unlock required for private content"}
                       </p>
                     </div>
@@ -228,15 +231,19 @@ function StickyExperienceTabsNav({
 
 export function GatePanel({
   experience,
-  title,
-  description,
+  surface,
   returnTo,
 }: {
   experience: ExperienceShellData;
-  title: string;
-  description: string;
+  surface: GateSurface;
   returnTo?: string;
 }) {
+  const gate = resolveExperienceGate({
+    isLoggedIn: experience.isLoggedIn,
+    hasUnlockedCampaign: experience.hasUnlockedCampaign,
+    hasRedeemedQrWarning: experience.hasRedeemedQrWarning,
+    surface,
+  });
   const hubHref = `/x/${experience.slug}`;
   const nextHref = normalizeInternalRedirectPath(returnTo, hubHref);
   // Carries the visitor's validated campaign context through login/signup/
@@ -247,8 +254,6 @@ export function GatePanel({
   );
   const loginHref = `/login?next=${encodeURIComponent(returnHref)}`;
   const signupHref = `/signup?next=${encodeURIComponent(returnHref)}`;
-  const canOfferSignup =
-    !experience.isLoggedIn && !experience.hasRedeemedQrWarning;
   // Co-sponsored Experiences must never send a visitor to an arbitrary
   // campaign landing page. The server provides a trusted resolution when one
   // exists; a single campaign is the only safe compatibility fallback.
@@ -260,51 +265,51 @@ export function GatePanel({
     <Card className="rounded-[28px] border border-edge/15 bg-glass-6 text-ink backdrop-blur-xl">
       <CardContent className="space-y-5 p-8">
         <div className="space-y-2">
-          <h2 className="text-2xl font-semibold">{title}</h2>
+          <h2 className="text-2xl font-semibold">{gate.title}</h2>
           <p className="max-w-2xl text-sm leading-6 text-copy-70">
-            {description}
+            {gate.description}
           </p>
         </div>
 
-        {experience.hasRedeemedQrWarning && (
-          <div className="rounded-2xl border border-amber-300/20 bg-amber-400/10 px-4 py-3 text-sm leading-6 text-amber-700 dark:text-amber-100">
-            This QR code is already redeemed. You can log in and browse public
-            content, but you will not earn points or unlock private access from
-            this QR code.
-          </div>
-        )}
-
         <div className="flex flex-wrap gap-3">
-          {!experience.isLoggedIn && (
+          {gate.showLogin && (
             <Button
               asChild
               className="rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
             >
-              <Link href={loginHref}>Log In</Link>
+              <Link href={loginHref}>Log in</Link>
             </Button>
           )}
 
-          {canOfferSignup ? (
+          {gate.showSignup && (
             <Button
               asChild
               variant="outline"
               className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
             >
-              <Link href={signupHref}>Sign Up to Unlock</Link>
+              <Link href={signupHref}>Create account</Link>
             </Button>
-          ) : (
+          )}
+
+          {gate.showCampaignLink && (
             <Button
               asChild
               variant="outline"
               className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
             >
               <Link href={campaignHref}>
-                {experience.hasRedeemedQrWarning
-                  ? "View Campaign"
-                  : campaignId
-                    ? "Unlock Campaign"
-                    : "View Experience"}
+                {campaignId ? "Open campaign" : "View experience"}
               </Link>
+            </Button>
+          )}
+
+          {gate.showKeepBrowsing && (
+            <Button
+              asChild
+              variant="ghost"
+              className="rounded-full text-copy-70 hover:bg-glass-10"
+            >
+              <Link href={hubHref}>Keep browsing</Link>
             </Button>
           )}
         </div>

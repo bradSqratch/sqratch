@@ -8,8 +8,8 @@ import { FunnelStageCounts } from "@/components/analytics/funnel-stage-counts";
 import Link from "next/link";
 import { BrandPageShell } from "@/components/brand/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
-import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   currenciesInTrend,
   formatMoneyRows,
@@ -38,7 +38,14 @@ import {
 import { buildOrderExplorerHref } from "@/lib/commerce/order-drilldown";
 import { parseReportMeta } from "@/lib/report-meta";
 
-import { defaultBrandAnalyticsDates, brandAnalyticsDateError } from "@/lib/commerce/brand-analytics-filters";
+import {
+  ANALYTICS_PRESETS,
+  activePreset,
+  brandAnalyticsDateError,
+  defaultBrandAnalyticsDates,
+  presetRange,
+} from "@/lib/commerce/brand-analytics-filters";
+import { describeAttributedOrders, isAttributionUnavailable } from "@/lib/commerce/conversion-analytics-client";
 
 type BoundedCount = { value: number; truncated: boolean };
 
@@ -164,8 +171,21 @@ export default function BrandAnalyticsPage() {
   const setFilters = (update: (current: typeof filters) => typeof filters) => setUrlFilters(update(filters));
   const dateError = brandAnalyticsDateError(filters.dateFrom, filters.dateTo);
   const [campaigns, setCampaigns] = useState<AnalyticsResponse["campaigns"]>([]);
-  const [data, setData] = useState<AnalyticsResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // `overview` is the whole-brand engagement for the period and never carries a campaign,
+  // so the top numbers cannot silently shrink when a campaign is picked below.
+  // `campaignData` is the campaign-filtered report, requested only when a campaign is chosen.
+  const [overview, setOverview] = useState<AnalyticsResponse | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [campaignData, setCampaignData] = useState<AnalyticsResponse | null>(null);
+  const [campaignError, setCampaignError] = useState<string | null>(null);
+  const data = filters.campaignId ? campaignData : overview;
+  const error = filters.campaignId ? campaignError : overviewError;
+  // Each report reloads on its own, so one failed request never needs a page refresh.
+  const [overviewReload, setOverviewReload] = useState(0);
+  const [campaignReload, setCampaignReload] = useState(0);
+  const [commerceReload, setCommerceReload] = useState(0);
+  const [conversionReload, setConversionReload] = useState(0);
+  const engagementRef = useRef<HTMLDivElement | null>(null);
   const [commerce, setCommerce] = useState<CommerceAnalyticsResponse | null>(null);
   const [commerceError, setCommerceError] = useState<string | null>(null);
 
@@ -183,34 +203,53 @@ export default function BrandAnalyticsPage() {
   // `BrandProductsClient.tsx`'s `requestSeq`.
   const conversionRequestSeq = useRef(0);
 
+  // Whole-brand engagement for the period. Never carries `campaignId`.
   useEffect(() => {
     let active = true;
-    setData(null);
-    setError(null);
+    setOverview(null);
+    setOverviewError(null);
     if (dateError) return;
     async function load() {
-
       try {
         const query = new URLSearchParams();
-        if (filters.campaignId) query.set("campaignId", filters.campaignId);
         if (filters.dateFrom) query.set("dateFrom", filters.dateFrom);
         if (filters.dateTo) query.set("dateTo", filters.dateTo);
-
-        const result = await fetchJson<AnalyticsResponse>(
-          `/api/brand/analytics?${query.toString()}`,
-        );
+        const result = await fetchJson<AnalyticsResponse>(`/api/brand/analytics?${query.toString()}`);
         if (!active) return;
-        setData(result);
-        if (!filters.campaignId) setCampaigns(result.campaigns);
+        setOverview(result);
+        setCampaigns(result.campaigns);
       } catch (loadError) {
         if (!active) return;
-        setError(getErrorMessage(loadError, "Failed to load brand analytics."));
+        setOverviewError(getErrorMessage(loadError, "Failed to load brand analytics."));
       }
     }
-
     void load();
     return () => { active = false; };
-  }, [filters, dateError]);
+  }, [filters.dateFrom, filters.dateTo, dateError, overviewReload]);
+
+  // Campaign-filtered engagement, only when a campaign is chosen.
+  useEffect(() => {
+    let active = true;
+    setCampaignData(null);
+    setCampaignError(null);
+    if (dateError || !filters.campaignId) return;
+    async function load() {
+      try {
+        const query = new URLSearchParams();
+        query.set("campaignId", filters.campaignId);
+        if (filters.dateFrom) query.set("dateFrom", filters.dateFrom);
+        if (filters.dateTo) query.set("dateTo", filters.dateTo);
+        const result = await fetchJson<AnalyticsResponse>(`/api/brand/analytics?${query.toString()}`);
+        if (!active) return;
+        setCampaignData(result);
+      } catch (loadError) {
+        if (!active) return;
+        setCampaignError(getErrorMessage(loadError, "Failed to load brand analytics."));
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, [filters.campaignId, filters.dateFrom, filters.dateTo, dateError, campaignReload]);
 
   /**
    * Product-click analytics load on their own effect rather than being folded
@@ -251,7 +290,7 @@ export default function BrandAnalyticsPage() {
 
     void loadCommerce();
     return () => { active = false; };
-  }, [filters.dateFrom, filters.dateTo, dateError]);
+  }, [filters.dateFrom, filters.dateTo, dateError, commerceReload]);
 
   /**
    * Attributed conversions & revenue — a THIRD, independent endpoint and
@@ -305,62 +344,168 @@ export default function BrandAnalyticsPage() {
 
     void loadConversion();
     return () => { active = false; };
-  }, [filters.dateFrom, filters.dateTo, dateError, dateBasis]);
+  }, [filters.dateFrom, filters.dateTo, dateError, dateBasis, conversionReload]);
 
   return (
     <BrandPageShell
       title="Brand Analytics"
       description="Track scans, unlocks, lesson engagement, and shop clicks across brand-owned campaigns."
     >
-      <PageCard>
-        <h2 className="text-lg font-semibold">Global date range</h2>
-        <p className="mt-1 text-sm text-copy-65">UTC calendar days. Applies to every section below.</p>
-        <div className="mt-3 grid gap-4 sm:grid-cols-2">
-          <label htmlFor="analytics-from" className="grid gap-2 text-sm">
-            From
-            <input id="analytics-from" type="date" value={filters.dateFrom}
-              onChange={(event) => setFilters((current) => ({ ...current, dateFrom: event.target.value }))}
-              className="flex h-10 rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink" />
-          </label>
-          <label htmlFor="analytics-to" className="grid gap-2 text-sm">
-            To
-            <input id="analytics-to" type="date" value={filters.dateTo}
-              onChange={(event) => setFilters((current) => ({ ...current, dateTo: event.target.value }))}
-              className="flex h-10 rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink" />
-          </label>
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-4 backdrop-blur-xl">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="space-y-1.5">
+            <span className="flex h-4 items-center text-xs font-medium text-copy-70">
+              Period
+            </span>
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Period">
+              {ANALYTICS_PRESETS.map((days) => {
+                const selected = activePreset(filters.dateFrom, filters.dateTo, new Date()) === days;
+                return (
+                  <Button
+                    key={days}
+                    type="button"
+                    variant={selected ? "default" : "outline"}
+                    aria-pressed={selected}
+                    onClick={() => setFilters((current) => ({ ...current, ...presetRange(days, new Date()) }))}
+                    className={
+                      selected
+                        ? "h-9 rounded-full px-4"
+                        : "h-9 rounded-full border-edge/15 bg-inset/20 px-4 text-ink hover:bg-glass-10"
+                    }
+                  >
+                    Last {days} days
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:items-start lg:gap-3">
+            <label htmlFor="analytics-from" className="block space-y-1.5">
+              <span className="flex h-4 items-center text-xs font-medium text-copy-70">From</span>
+              <input
+                id="analytics-from"
+                type="date"
+                value={filters.dateFrom}
+                onChange={(event) => setFilters((current) => ({ ...current, dateFrom: event.target.value }))}
+                className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:w-[164px]"
+              />
+            </label>
+            <label htmlFor="analytics-to" className="block space-y-1.5">
+              <span className="flex h-4 items-center text-xs font-medium text-copy-70">To</span>
+              <input
+                id="analytics-to"
+                type="date"
+                value={filters.dateTo}
+                onChange={(event) => setFilters((current) => ({ ...current, dateTo: event.target.value }))}
+                className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:w-[164px]"
+              />
+            </label>
+          </div>
         </div>
-        {dateError && <p role="alert" className="mt-3 text-sm text-amber-700 dark:text-amber-300">{dateError}</p>}
-      </PageCard>
+        <p className="mt-3 border-t border-edge/10 pt-2.5 text-xs text-copy-50">
+          {activePreset(filters.dateFrom, filters.dateTo, new Date()) === null ? "Custom range. " : ""}
+          UTC calendar days. Applies to every section below.
+        </p>
+        {dateError && <p role="alert" className="mt-2.5 text-sm text-amber-700 dark:text-amber-300">{dateError}</p>}
+      </div>
+
+      {!dateError && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Overview">
+          <MetricCard
+            label="Scans"
+            value={overview ? overview.totals.scans : overviewError ? "—" : "…"}
+          />
+          <MetricCard
+            label="Completion events"
+            value={overview ? overview.totals.lessonCompletions : overviewError ? "—" : "…"}
+            hint="Completion events reported by the player; not unique learners."
+          />
+          <MetricCard
+            label="Product clicks"
+            value={commerce ? commerce.totals.clicks : commerceError ? "—" : "…"}
+          />
+          <MetricCard
+            label="Attributed orders"
+            value={conversion ? attributedOrdersView(conversion).value : conversionError ? "—" : "…"}
+            hint={conversion ? attributedOrdersView(conversion).note ?? undefined : undefined}
+          />
+        </div>
+      )}
 
       {!dateError && <>
-      <PageCard>
-        <h2 className="text-xl font-semibold">Engagement</h2>
-        <p id="campaign-filter-scope" className="mt-1 text-sm text-copy-65">
-          Campaign filters engagement only. Product clicks and conversions cover the whole brand.
-        </p>
-        <ReportScopeCaption meta={parseReportMeta(data?.meta)} />
-        <label htmlFor="analytics-campaign" className="mt-3 grid max-w-md gap-2 text-sm">
-          Campaign
-          <select id="analytics-campaign" aria-describedby="campaign-filter-scope"
-            value={filters.campaignId}
-            onChange={(event) => setFilters((current) => ({ ...current, campaignId: event.target.value }))}
-            className="flex h-10 rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink">
-            <option value="">All campaigns</option>
-            {campaigns.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.name}</option>)}
-          </select>
-        </label>
-      </PageCard>
+      <div ref={engagementRef} />
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-4 backdrop-blur-xl">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold">Engagement</h2>
+            <p id="campaign-filter-scope" className="mt-0.5 text-sm text-copy-65">
+              Campaign filters engagement only. Product clicks and conversions cover the whole brand.
+            </p>
+            <ReportScopeCaption meta={parseReportMeta(data?.meta)} />
+          </div>
+          <label
+            htmlFor="analytics-campaign"
+            className="flex w-full flex-col gap-1.5 text-xs font-medium text-copy-70 sm:flex-row sm:items-center sm:gap-2.5 md:w-auto md:shrink-0"
+          >
+            <span className="shrink-0">Campaign</span>
+            <div className="relative w-full sm:w-56 md:w-64">
+              <select
+                id="analytics-campaign"
+                aria-describedby="campaign-filter-scope"
+                value={filters.campaignId}
+                onChange={(event) => setFilters((current) => ({ ...current, campaignId: event.target.value }))}
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">All campaigns</option>
+                {campaigns.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.name}</option>)}
+              </select>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      {overviewError && filters.campaignId ? (
+        <AnalyticsCard>
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+            {overviewError}{" "}
+            <button type="button" className="underline" onClick={() => setOverviewReload((n) => n + 1)}>
+              Retry
+            </button>
+          </p>
+        </AnalyticsCard>
+      ) : null}
 
       {error && (
-        <PageCard>
-          <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
-        </PageCard>
+        <AnalyticsCard>
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+            {error}{" "}
+            <button
+              type="button"
+              className="underline"
+              onClick={() => (filters.campaignId ? setCampaignReload((n) => n + 1) : setOverviewReload((n) => n + 1))}
+            >
+              Retry
+            </button>
+          </p>
+        </AnalyticsCard>
       )}
 
       {!data && !error ? (
-        <PageCard>
+        <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-3.5 backdrop-blur-xl">
           <p className="text-sm text-copy-65">Loading analytics...</p>
-        </PageCard>
+        </div>
       ) : data ? (
         <>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
@@ -368,17 +513,20 @@ export default function BrandAnalyticsPage() {
             <MetricCard label="Unlocks" value={data.totals.unlocks} />
             <MetricCard label="Lesson starts" value={data.totals.lessonStarts} />
             <MetricCard
-              label="Lesson completions"
+              label="Completion events"
               value={data.totals.lessonCompletions}
+              hint="Completion events reported by the player; not unique learners."
             />
             <MetricCard label="Shop clicks" value={data.totals.shopClicks} />
           </div>
 
           {Object.values(data.totals).every((value) => value === 0) ? (
-            <p className="text-sm text-copy-65">No engagement was recorded in this date range.</p>
-          ) : <PageCard>
-            <h2 className="text-xl font-semibold">By campaign</h2>
-            <div className="mt-5 overflow-x-auto">
+            <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-3.5 backdrop-blur-xl">
+              <p className="text-sm text-copy-65">No engagement was recorded in this date range.</p>
+            </div>
+          ) : <AnalyticsCard>
+            <h2 className="text-lg font-semibold">By campaign</h2>
+            <div className="mt-4 overflow-x-auto">
               <table className="w-full min-w-[760px] text-left text-sm">
                 <thead className="text-copy-55">
                   <tr>
@@ -386,7 +534,7 @@ export default function BrandAnalyticsPage() {
                     <th className="pb-3">Scans</th>
                     <th className="pb-3">Unlocks</th>
                     <th className="pb-3">Starts</th>
-                    <th className="pb-3">Completions</th>
+                    <th className="pb-3">Completion events</th>
                     <th className="pb-3">Shop clicks</th>
                   </tr>
                 </thead>
@@ -394,10 +542,18 @@ export default function BrandAnalyticsPage() {
                   {data.byCampaign.map((row) => (
                     <tr key={row.id}>
                       <td className="py-3">
-                        <div>
-                          <p className="font-medium">{row.name}</p>
+                        <button
+                          type="button"
+                          className="text-left"
+                          title="Show this campaign's engagement"
+                          onClick={() => {
+                            setFilters((current) => ({ ...current, campaignId: row.id }));
+                            engagementRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                          }}
+                        >
+                          <p className="font-medium underline-offset-2 hover:underline">{row.name}</p>
                           <p className="text-xs text-copy-45">/{row.slug}</p>
-                        </div>
+                        </button>
                       </td>
                       <td className="py-3">{row.scans}</td>
                       <td className="py-3">{row.unlocks}</td>
@@ -409,7 +565,7 @@ export default function BrandAnalyticsPage() {
                 </tbody>
               </table>
             </div>
-          </PageCard>}
+          </AnalyticsCard>}
         </>
       ) : null}
 
@@ -418,7 +574,7 @@ export default function BrandAnalyticsPage() {
         filters={{ dateFrom: filters.dateFrom, dateTo: filters.dateTo, dateBasis, campaignId: filters.campaignId }}
       />
 
-      <CommerceClickSection data={commerce} error={commerceError} campaignFilterId={filters.campaignId} />
+      <CommerceClickSection data={commerce} error={commerceError} campaignFilterId={filters.campaignId} onRetry={() => setCommerceReload((n) => n + 1)} />
 
       <ConversionAnalyticsSection
         data={conversion}
@@ -427,6 +583,7 @@ export default function BrandAnalyticsPage() {
         dateBasis={dateBasis}
         onDateBasisChange={setDateBasis}
         campaignFilterId={filters.campaignId}
+        onRetry={() => setConversionReload((n) => n + 1)}
       />
       </>}
     </BrandPageShell>
@@ -444,26 +601,31 @@ function CommerceClickSection({
   data,
   error,
   campaignFilterId,
+  onRetry,
 }: {
   data: CommerceAnalyticsResponse | null;
   error: string | null;
   campaignFilterId: string;
+  onRetry: () => void;
 }) {
   if (error) {
     return (
-      <PageCard>
-        <h2 className="text-xl font-semibold">Product clicks</h2>
-        <p className="mt-3 text-sm text-red-700 dark:text-red-300">{error}</p>
-      </PageCard>
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-4 backdrop-blur-xl">
+        <h2 className="text-lg font-semibold">Product clicks</h2>
+        <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">
+          {error}{" "}
+          <button type="button" className="underline" onClick={onRetry}>Retry</button>
+        </p>
+      </div>
     );
   }
 
   if (!data) {
     return (
-      <PageCard>
-        <h2 className="text-xl font-semibold">Product clicks</h2>
-        <p className="mt-3 text-sm text-copy-65">Loading product clicks...</p>
-      </PageCard>
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-4 backdrop-blur-xl">
+        <h2 className="text-lg font-semibold">Product clicks</h2>
+        <p className="mt-2 text-sm text-copy-65">Loading product clicks...</p>
+      </div>
     );
   }
 
@@ -476,19 +638,19 @@ function CommerceClickSection({
 
   return (
     <>
-      <PageCard>
-        <h2 className="text-xl font-semibold">Product clicks</h2>
-        <p className="mt-2 text-sm text-copy-65">
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-4 backdrop-blur-xl">
+        <h2 className="text-lg font-semibold">Product clicks</h2>
+        <p className="mt-0.5 text-sm text-copy-65">
           Outbound clicks on your products across every experience.
         </p>
         <ReportScopeCaption meta={parseReportMeta(data.meta)} campaignFilterId={campaignFilterId} />
-        <p className="mt-2 text-xs text-copy-45">
+        <p className="mt-1.5 text-xs leading-relaxed text-copy-45">
           Product clicks record outbound traffic separately from attributed
           conversions. Orders and order value are counted only when SQRATCH has
           exact attribution evidence from the commerce integration — see
           &quot;{CONVERSION_SECTION_TITLE}&quot; below.
         </p>
-      </PageCard>
+      </div>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
         <MetricCard label="Product clicks" value={data.totals.clicks} />
@@ -510,68 +672,86 @@ function CommerceClickSection({
       </div>
 
       {isEmpty ? (
-        <PageCard>
+        <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-3.5 backdrop-blur-xl">
           <p className="text-sm text-copy-65">
             No product clicks were recorded in this date range.
           </p>
-        </PageCard>
+        </div>
       ) : (
         <>
-          <PageCard>
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-lg font-semibold">Clicks per day</h3>
-              {/* The sample is taken OLDEST-FIRST, so a truncated series is
-                  complete for the early days of the range and then stops. The
-                  later days genuinely read as 0 here even though the headline
-                  total counts them, which is exactly what has to be said out
-                  loud — "lower bound" alone would let a reader conclude traffic
-                  stopped. */}
-              {data.timeSeriesTruncated && (
-                <p className="text-xs text-amber-700 dark:text-amber-300">
-                  Incomplete: this range exceeded the sampling limit, so only its
-                  earliest clicks are charted. Later days can show 0 here while
-                  still being counted in the total above.
-                </p>
-              )}
-            </div>
-            <div className="mt-5 max-h-80 overflow-y-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="text-copy-55">
-                  <tr>
-                    <th className="pb-3">Day (UTC)</th>
-                    <th className="pb-3 w-full">Clicks</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-edge/10">
-                  {data.timeSeries.map((point) => (
-                    <tr key={point.date}>
-                      <td className="py-2 whitespace-nowrap pr-4">{point.date}</td>
-                      <td className="py-2">
-                        <div className="flex items-center gap-3">
-                          <div
-                            className="h-2 rounded-full bg-glass-45"
-                            style={{
-                              width:
-                                peakDailyClicks > 0
-                                  ? `${Math.round((point.clicks / peakDailyClicks) * 100)}%`
-                                  : "0%",
-                            }}
-                          />
-                          <span className="tabular-nums text-copy-75">
-                            {point.clicks}
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </PageCard>
-
           <div className="grid gap-4 lg:grid-cols-2">
-            <PageCard>
-              <h3 className="text-lg font-semibold">Where the click happened</h3>
+            <AnalyticsCard>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-base font-semibold">Clicks per day</h3>
+                {/* The sample is taken OLDEST-FIRST, so a truncated series is
+                    complete for the early days of the range and then stops. The
+                    later days genuinely read as 0 here even though the headline
+                    total counts them, which is exactly what has to be said out
+                    loud — "lower bound" alone would let a reader conclude traffic
+                    stopped. */}
+                {data.timeSeriesTruncated && (
+                  <p className="text-xs text-amber-700 dark:text-amber-300">
+                    Incomplete: this range exceeded the sampling limit, so only its
+                    earliest clicks are charted. Later days can show 0 here while
+                    still being counted in the total above.
+                  </p>
+                )}
+              </div>
+              <div className="mt-4 max-h-72 overflow-y-auto pr-1">
+                <table className="w-full text-left text-sm">
+                  <thead className="text-copy-55">
+                    <tr>
+                      <th className="pb-3">Day (UTC)</th>
+                      <th className="pb-3 w-full">Clicks</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-edge/10">
+                    {data.timeSeries.map((point) => (
+                      <tr key={point.date}>
+                        <td className="py-2 whitespace-nowrap pr-4">{point.date}</td>
+                        <td className="py-2">
+                          <div className="flex items-center gap-3">
+                            <div
+                              className="h-2 rounded-full bg-glass-45"
+                              style={{
+                                width:
+                                  peakDailyClicks > 0
+                                    ? `${Math.round((point.clicks / peakDailyClicks) * 100)}%`
+                                    : "0%",
+                              }}
+                            />
+                            <span className="tabular-nums text-copy-75">
+                              {point.clicks}
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </AnalyticsCard>
+
+            {/* The headline ranking stays in view; the platform, surface, campaign, experience and lesson
+                splits are drill-downs and mount only when opened. */}
+            <AnalyticsCard>
+              <h3 className="text-base font-semibold">Top products</h3>
+              <BreakdownTable
+                columnLabel="Product"
+                rows={data.topProducts.map((row) => ({
+                  key: row.id,
+                  label: row.name || "Untitled product",
+                  clicks: row.clicks,
+                }))}
+                emptyLabel="No product clicks in this range."
+              />
+            </AnalyticsCard>
+          </div>
+
+          <ClickBreakdowns>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="rounded-xl border border-edge/10 bg-inset/20 p-4">
+              <h3 className="text-base font-semibold">Where the click happened</h3>
               <BreakdownTable
                 columnLabel="Surface"
                 rows={surfaceKeys.map((key) => ({
@@ -586,10 +766,10 @@ function CommerceClickSection({
                 tracked. It is reported as unknown rather than guessed from
                 whichever link survived.
               </p>
-            </PageCard>
+            </div>
 
-            <PageCard>
-              <h3 className="text-lg font-semibold">Commerce platform</h3>
+            <div className="rounded-xl border border-edge/10 bg-inset/20 p-4">
+              <h3 className="text-base font-semibold">Commerce platform</h3>
               <BreakdownTable
                 columnLabel="Platform"
                 rows={data.providerBreakdown.map((row) => ({
@@ -599,12 +779,12 @@ function CommerceClickSection({
                 }))}
                 emptyLabel="No platform data."
               />
-            </PageCard>
+            </div>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <PageCard>
-              <h3 className="text-lg font-semibold">Entry campaign</h3>
+            <div className="rounded-xl border border-edge/10 bg-inset/20 p-4">
+              <h3 className="text-base font-semibold">Entry campaign</h3>
               <p className="mt-1 text-xs text-copy-45">
                 How visitors reached the experience before clicking. Campaigns run
                 by other brands are grouped together and never named.
@@ -623,10 +803,10 @@ function CommerceClickSection({
                 }))}
                 emptyLabel="No campaign-entry clicks in this range."
               />
-            </PageCard>
+            </div>
 
-            <PageCard>
-              <h3 className="text-lg font-semibold">Product campaign</h3>
+            <div className="rounded-xl border border-edge/10 bg-inset/20 p-4">
+              <h3 className="text-base font-semibold">Product campaign</h3>
               <p className="mt-1 text-xs text-copy-45">
                 Which of your campaigns authorized the clicked product. Separate
                 from entry campaigns above: one click can appear in both, so the
@@ -644,25 +824,12 @@ function CommerceClickSection({
                 }))}
                 emptyLabel="No product-campaign clicks in this range."
               />
-            </PageCard>
+            </div>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-3">
-            <PageCard>
-              <h3 className="text-lg font-semibold">Top products</h3>
-              <BreakdownTable
-                columnLabel="Product"
-                rows={data.topProducts.map((row) => ({
-                  key: row.id,
-                  label: row.name || "Untitled product",
-                  clicks: row.clicks,
-                }))}
-                emptyLabel="No product clicks in this range."
-              />
-            </PageCard>
-
-            <PageCard>
-              <h3 className="text-lg font-semibold">Top experiences</h3>
+          <div className="grid gap-4 xl:grid-cols-2">
+            <div className="rounded-xl border border-edge/10 bg-inset/20 p-4">
+              <h3 className="text-base font-semibold">Top experiences</h3>
               <BreakdownTable
                 columnLabel="Experience"
                 rows={data.topExperiences.map((row) => ({
@@ -672,10 +839,10 @@ function CommerceClickSection({
                 }))}
                 emptyLabel="No experience clicks in this range."
               />
-            </PageCard>
+            </div>
 
-            <PageCard>
-              <h3 className="text-lg font-semibold">Top lessons</h3>
+            <div className="rounded-xl border border-edge/10 bg-inset/20 p-4">
+              <h3 className="text-base font-semibold">Top lessons</h3>
               <BreakdownTable
                 columnLabel="Lesson"
                 rows={data.topLessons.map((row) => ({
@@ -685,11 +852,49 @@ function CommerceClickSection({
                 }))}
                 emptyLabel="No lesson clicks in this range."
               />
-            </PageCard>
+            </div>
           </div>
+          </ClickBreakdowns>
         </>
       )}
     </>
+  );
+}
+
+/** Collapsed drill-downs for the click report (same disclosure pattern as the other pages). */
+function ClickBreakdowns({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      className="overflow-hidden rounded-2xl border border-edge/15 bg-glass-6 backdrop-blur-xl"
+    >
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-3.5 text-left text-sm transition-colors hover:bg-glass-5">
+        <span>
+          <span className="font-medium text-ink">Breakdowns</span>
+          <span className="text-copy-60"> &middot; place, platform, campaigns, experiences, lessons</span>
+        </span>
+        <span className="flex items-center gap-1.5 text-xs text-copy-65">
+          <span>{open ? "Hide" : "Show"}</span>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={`size-4 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        {open ? <div className="space-y-4 border-t border-edge/10 px-5 py-4">{children}</div> : null}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -765,6 +970,7 @@ function ConversionAnalyticsSection({
   dateBasis,
   onDateBasisChange,
   campaignFilterId,
+  onRetry,
 }: {
   data: BrandConversionAnalytics | null;
   error: string | null;
@@ -772,24 +978,28 @@ function ConversionAnalyticsSection({
   dateBasis: OrderDateBasis;
   onDateBasisChange: (next: OrderDateBasis) => void;
   campaignFilterId: string;
+  onRetry: () => void;
 }) {
   if (error) {
     return (
-      <PageCard>
-        <h2 className="text-xl font-semibold">{CONVERSION_SECTION_TITLE}</h2>
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-4 backdrop-blur-xl">
+        <h2 className="text-lg font-semibold">{CONVERSION_SECTION_TITLE}</h2>
         <DateBasisSelect value={dateBasis} onChange={onDateBasisChange} />
-        <p className="mt-3 text-sm text-red-700 dark:text-red-300">{error}</p>
-      </PageCard>
+        <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-300">
+          {error}{" "}
+          <button type="button" className="underline" onClick={onRetry}>Retry</button>
+        </p>
+      </div>
     );
   }
 
   if (loading || !data) {
     return (
-      <PageCard>
-        <h2 className="text-xl font-semibold">{CONVERSION_SECTION_TITLE}</h2>
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-4 backdrop-blur-xl">
+        <h2 className="text-lg font-semibold">{CONVERSION_SECTION_TITLE}</h2>
         <DateBasisSelect value={dateBasis} onChange={onDateBasisChange} />
         <p className="mt-3 text-sm text-copy-65">Loading conversion analytics...</p>
-      </PageCard>
+      </div>
     );
   }
 
@@ -798,25 +1008,24 @@ function ConversionAnalyticsSection({
 
   return (
     <>
-      <PageCard>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-semibold">{CONVERSION_SECTION_TITLE}</h2>
-            <p className="mt-2 text-sm text-copy-65">
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-4 backdrop-blur-xl">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-semibold">{CONVERSION_SECTION_TITLE}</h2>
+            <p className="mt-0.5 text-sm text-copy-65">
               Orders and order value, counted as attributed only when SQRATCH has exact
               attribution evidence from the commerce integration.
             </p>
             <ReportScopeCaption meta={data.meta} campaignFilterId={campaignFilterId} />
             <AttributionNote />
-            <DateBasisSelect value={dateBasis} onChange={onDateBasisChange} />
-            <DateBasisNotes basis={data.dateBasis} fallbackOrderCount={data.fallbackOrderCount} />
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {/* PHASE D7 — deep-links into the Order Explorer already filtered
                 to attributed orders. Analytics stays READ-ONLY: there are
                 deliberately no Catch Up / Reconcile / webhook controls here. */}
             <Button
               asChild
+              size="sm"
               variant="outline"
               className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
             >
@@ -830,6 +1039,7 @@ function ConversionAnalyticsSection({
             </Button>
             <Button
               asChild
+              size="sm"
               variant="outline"
               className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
             >
@@ -839,14 +1049,18 @@ function ConversionAnalyticsSection({
             </Button>
           </div>
         </div>
-      </PageCard>
+        <div className="mt-3 border-t border-edge/10 pt-3">
+          <DateBasisSelect value={dateBasis} onChange={onDateBasisChange} className="" />
+          <DateBasisNotes basis={data.dateBasis} fallbackOrderCount={data.fallbackOrderCount} />
+        </div>
+      </div>
 
       {noOrders ? (
-        <PageCard>
+        <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-3.5 backdrop-blur-xl">
           <p className="text-sm text-copy-65">
             No commerce orders were recorded in this date range.
           </p>
-        </PageCard>
+        </div>
       ) : (
         <>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -855,18 +1069,22 @@ function ConversionAnalyticsSection({
                 key={card.key}
                 label={card.label}
                 subtext={card.subtext}
-                value={data[card.key]}
+                value={
+                  card.key !== "totalIngestedOrders" && isAttributionUnavailable(data)
+                    ? "Not available"
+                    : data[card.key]
+                }
               />
             ))}
           </div>
 
           {noAttributionYet && (
-            <PageCard>
+            <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-3.5 backdrop-blur-xl">
               <p className="text-sm text-copy-65">
-                Orders have been ingested, but none in this range have exact SQRATCH
-                attribution yet.
+                {attributedOrdersView(data).note ??
+                  "Orders have been ingested, but none in this range have exact SQRATCH attribution yet."}
               </p>
-            </PageCard>
+            </div>
           )}
 
           {!noAttributionYet && <>
@@ -884,27 +1102,27 @@ function ConversionAnalyticsSection({
           <ConversionTrendSection data={data} />
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <PageCard>
-              <h3 className="text-lg font-semibold">By provider</h3>
+            <AnalyticsCard>
+              <h3 className="text-base font-semibold">By provider</h3>
               <ProviderBreakdownTable
                 rows={data.attributedOrdersByProvider}
                 emptyLabel="No attributed orders in this range."
               />
-            </PageCard>
+            </AnalyticsCard>
 
-            <PageCard>
-              <h3 className="text-lg font-semibold">By Experience</h3>
+            <AnalyticsCard>
+              <h3 className="text-base font-semibold">By Experience</h3>
               <NamedBreakdownTable
                 columnLabel="Experience"
                 rows={data.attributedOrdersByExperience}
                 emptyLabel="No attributed orders in this range."
               />
-            </PageCard>
+            </AnalyticsCard>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <PageCard>
-              <h3 className="text-lg font-semibold">{ENTRY_CAMPAIGN_BREAKDOWN_TITLE}</h3>
+            <AnalyticsCard>
+              <h3 className="text-base font-semibold">{ENTRY_CAMPAIGN_BREAKDOWN_TITLE}</h3>
               <p className="mt-1 text-xs text-copy-45">
                 Shows only campaigns your brand owns; an order attributed through another brand&apos;s
                 acquisition campaign still counts above but has nothing to name
@@ -915,10 +1133,10 @@ function ConversionAnalyticsSection({
                 rows={data.attributedOrdersByEntryCampaign}
                 emptyLabel="No attributed orders in this range."
               />
-            </PageCard>
+            </AnalyticsCard>
 
-            <PageCard>
-              <h3 className="text-lg font-semibold">{PRODUCT_CAMPAIGN_BREAKDOWN_TITLE}</h3>
+            <AnalyticsCard>
+              <h3 className="text-base font-semibold">{PRODUCT_CAMPAIGN_BREAKDOWN_TITLE}</h3>
               <p className="mt-1 text-xs text-copy-45">
                 Which campaign promoted the purchased product. Separate from entry
                 campaign above: one order can appear in both, so the two are never
@@ -929,37 +1147,37 @@ function ConversionAnalyticsSection({
                 rows={data.attributedOrdersByProductCampaign}
                 emptyLabel="No attributed orders in this range."
               />
-            </PageCard>
+            </AnalyticsCard>
           </div>
 
           <div className="grid gap-4 xl:grid-cols-3">
-            <PageCard>
-              <h3 className="text-lg font-semibold">By Creator</h3>
+            <AnalyticsCard>
+              <h3 className="text-base font-semibold">By Creator</h3>
               <NamedBreakdownTable
                 columnLabel="Creator"
                 rows={data.attributedOrdersByCreator}
                 emptyLabel="No attributed orders in this range."
               />
-            </PageCard>
+            </AnalyticsCard>
 
-            <PageCard>
-              <h3 className="text-lg font-semibold">By Lesson</h3>
+            <AnalyticsCard>
+              <h3 className="text-base font-semibold">By Lesson</h3>
               <NamedBreakdownTable
                 columnLabel="Lesson"
                 rows={data.attributedOrdersByLesson}
                 emptyLabel="No attributed orders in this range."
               />
-            </PageCard>
+            </AnalyticsCard>
 
-            <PageCard>
-              <h3 className="text-lg font-semibold">{PRODUCT_BREAKDOWN_TITLE}</h3>
+            <AnalyticsCard>
+              <h3 className="text-base font-semibold">{PRODUCT_BREAKDOWN_TITLE}</h3>
               <p className="mt-1 text-xs text-copy-45">{PRODUCT_BREAKDOWN_NOTE}</p>
               <NamedBreakdownTable
                 columnLabel="Product"
                 rows={data.attributedOrdersByProduct}
                 emptyLabel="No attributed orders in this range."
               />
-            </PageCard>
+            </AnalyticsCard>
           </div>
           </>}
         </>
@@ -996,8 +1214,8 @@ function ConversionTrendSection({ data }: { data: BrandConversionAnalytics }) {
 
   return (
     <>
-      <PageCard>
-        <h3 className="text-lg font-semibold">Attributed conversions per day</h3>
+      <AnalyticsCard>
+        <h3 className="text-base font-semibold">Attributed conversions per day</h3>
         <p className="mt-1 text-xs text-copy-45">
           UTC days. Every day in the range is shown, including days with no attributed orders.
         </p>
@@ -1042,7 +1260,7 @@ function ConversionTrendSection({ data }: { data: BrandConversionAnalytics }) {
             </table>
           </div>
         )}
-      </PageCard>
+      </AnalyticsCard>
 
       {currencies.map((currencyCode) => (
         <ConversionTrendCurrencyTable key={currencyCode} currencyCode={currencyCode} trend={trend} />
@@ -1081,8 +1299,8 @@ function ConversionTrendCurrencyTable({
   );
 
   return (
-    <PageCard>
-      <h3 className="text-lg font-semibold">
+    <AnalyticsCard>
+      <h3 className="text-base font-semibold">
         {currencyCode === "UNKNOWN" ? "Order value per day — unknown currency" : `Order value per day — ${currencyCode}`}
       </h3>
       <p className="mt-1 text-xs text-copy-45">
@@ -1122,7 +1340,7 @@ function ConversionTrendCurrencyTable({
           </table>
         </div>
       )}
-    </PageCard>
+    </AnalyticsCard>
   );
 }
 
@@ -1133,14 +1351,16 @@ function ConversionMetricCard({
 }: {
   label: string;
   subtext: string;
-  value: number;
+  value: number | string;
 }) {
   return (
-    <PageCard>
+    <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
       <p className="text-sm text-copy-55">{label}</p>
-      <p className="mt-2 text-4xl font-semibold">{value}</p>
-      <p className="mt-2 text-xs text-copy-45">{subtext}</p>
-    </PageCard>
+      <p className={`mt-2 font-semibold tabular-nums ${typeof value === "string" ? "text-xl text-copy-65" : "text-3xl"}`}>
+        {value}
+      </p>
+      <p className="mt-2 text-xs leading-relaxed text-copy-45">{subtext}</p>
+    </div>
   );
 }
 
@@ -1162,8 +1382,8 @@ function MoneyRowsCard({
 }) {
   const lines = formatMoneyRows(rows);
   return (
-    <PageCard>
-      <h3 className="text-lg font-semibold">{title}</h3>
+    <AnalyticsCard>
+      <h3 className="text-base font-semibold">{title}</h3>
       <p className="mt-1 text-xs text-copy-45">{definition}</p>
       {lines.length === 0 ? (
         <p className="mt-3 text-sm text-copy-65">No attributed order value in this range.</p>
@@ -1176,7 +1396,7 @@ function MoneyRowsCard({
           ))}
         </ul>
       )}
-    </PageCard>
+    </AnalyticsCard>
   );
 }
 
@@ -1298,6 +1518,22 @@ function formatBounded(count: BoundedCount) {
   return count.truncated ? `${count.value}+` : count.value;
 }
 
+function attributedOrdersView(conversion: BrandConversionAnalytics) {
+  return describeAttributedOrders({
+    attributedOrders: conversion.attributedOrders,
+    totalIngestedOrders: conversion.totalIngestedOrders,
+    storeOrdersByProvider: conversion.storeOrdersByProvider,
+  });
+}
+
+function AnalyticsCard({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
+      {children}
+    </div>
+  );
+}
+
 function MetricCard({
   label,
   value,
@@ -1310,10 +1546,10 @@ function MetricCard({
   hint?: string;
 }) {
   return (
-    <PageCard>
+    <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
       <p className="text-sm text-copy-55">{label}</p>
-      <p className="mt-2 text-4xl font-semibold">{value}</p>
-      {hint && <p className="mt-1 text-xs text-copy-45">{hint}</p>}
-    </PageCard>
+      <p className="mt-2 text-3xl font-semibold tabular-nums">{value}</p>
+      {hint && <p className="mt-1.5 text-xs leading-relaxed text-copy-45">{hint}</p>}
+    </div>
   );
 }

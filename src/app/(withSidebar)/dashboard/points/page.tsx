@@ -1,11 +1,8 @@
 import {
-  Award,
   BookOpen,
   Coins,
   Gift,
   GraduationCap,
-  Hammer,
-  Info,
   QrCode,
   RotateCcw,
   ShoppingBag,
@@ -15,13 +12,7 @@ import type { LucideIcon } from "lucide-react";
 import { redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/options";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { Commerce7RewardsClient } from "@/components/rewards/commerce7-rewards-client";
 import { ShopifyRewardsClient } from "@/components/rewards/shopify-rewards-client";
 import {
@@ -163,158 +154,73 @@ export default async function DashboardPointsPage() {
 
   const { totals, transactions } = overview;
 
-  const summaryCards: Array<{
-    label: string;
-    value: number;
-    hint: string;
-    Icon: LucideIcon;
-    accent: string;
-  }> = [
-    {
-      label: "Current Balance",
-      value: totals.spendablePoints,
-      hint: "Spendable on rewards",
-      Icon: Coins,
-      accent: "text-amber-700 dark:text-amber-300",
-    },
-    {
-      label: "Lifetime Earned",
-      value: totals.lifetimeEarnedPoints,
-      hint: "Total participation — never reduced by spending",
-      Icon: Award,
-      accent: "text-emerald-700 dark:text-emerald-300",
-    },
-    {
-      label: "Lifetime Spent",
-      value: totals.lifetimeSpentPoints,
-      hint: "Redeemed on rewards",
-      Icon: ShoppingBag,
-      accent: "text-sky-700 dark:text-sky-300",
-    },
-    {
-      label: "Lifetime Refunded",
-      value: totals.lifetimeRefundedPoints,
-      hint: "Returned to your balance",
-      Icon: RotateCcw,
-      accent: "text-copy-70",
-    },
-  ];
-
   return (
-    <div className="min-h-screen p-8 text-ink">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-8">
-        <div className="flex items-start justify-between gap-6">
-          <div>
-            <p className="text-sm uppercase tracking-[0.24em] text-copy-45">
-              SQRATCH
-            </p>
-            <h1 className="mt-2 text-4xl font-semibold tracking-tight">
-              Points
-            </h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-copy-65">
-              Your <span className="text-copy-85">current balance</span> can be
-              spent on rewards. Your{" "}
-              <span className="text-copy-85">lifetime earned</span> points track
-              your total participation and are never reduced when you spend.
-            </p>
-          </div>
-
-          <div className="hidden items-center gap-3 rounded-3xl border border-edge/10 bg-glass-5 px-5 py-4 text-copy-80 md:flex">
-            <Coins className="h-5 w-5 text-amber-700 dark:text-amber-300" />
-            <div>
-              <p className="text-xs uppercase tracking-[0.2em] text-copy-45">
-                Current Balance
-              </p>
-              <p className="text-2xl font-semibold text-ink">
-                {totals.spendablePoints}
-              </p>
-            </div>
-          </div>
+    <div className="min-h-screen p-6 text-ink sm:p-8">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+        <div>
+          <p className="text-sm uppercase tracking-[0.24em] text-copy-45">SQRATCH</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight">Points</h1>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {summaryCards.map((card) => (
-            <Card
-              key={card.label}
-              className="rounded-3xl border border-edge/10 bg-glass-5 backdrop-blur-xl"
-            >
-              <CardContent className="flex flex-col gap-3 p-6">
-                <div className="flex items-center gap-2 text-copy-60">
-                  <card.Icon className={`h-4 w-4 ${card.accent}`} />
-                  <p className="text-xs uppercase tracking-[0.2em]">
-                    {card.label}
+        <Card className="rounded-2xl border border-edge/15 bg-glass-6 py-0 backdrop-blur-xl shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.35)]">
+          <CardContent className="p-6">
+            <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] md:items-center">
+              <div className="flex items-center gap-4">
+                <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-amber-400/25 bg-amber-500/10 text-amber-600 dark:text-amber-300">
+                  <Coins className="size-6" aria-hidden="true" />
+                </div>
+                <div>
+                  <p className="text-6xl font-semibold leading-none tracking-tight tabular-nums text-ink">
+                    {totals.spendablePoints}
+                  </p>
+                  <p className="mt-2 text-sm text-copy-65">
+                    {totals.spendablePoints === 1 ? "point" : "points"} available to spend on rewards
                   </p>
                 </div>
-                <p className="text-4xl font-semibold tracking-tight text-ink">
-                  {card.value}
+              </div>
+
+              <div className="border-t border-edge/10 pt-5 md:border-t-0 md:border-l md:pt-0 md:pl-6">
+                <p className="text-xs font-semibold uppercase tracking-wider text-copy-55">
+                  How to earn points
                 </p>
-                <p className="text-xs text-copy-45">{card.hint}</p>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-
-        <Card className="rounded-3xl border border-edge/10 bg-glass-5 backdrop-blur-xl shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.35)]">
-          <CardContent className="flex flex-col gap-4 p-8 md:flex-row md:items-center md:justify-between">
-            <div>
-              <p className="text-sm uppercase tracking-[0.22em] text-copy-45">
-                Lifetime Earned
-              </p>
-              <h2 className="mt-3 text-6xl font-semibold tracking-tight text-ink">
-                {totals.lifetimeEarnedPoints}
-              </h2>
-              <p className="mt-3 text-sm text-copy-55">
-                Future SQRATCH minting is based on your lifetime earned points —
-                spending on rewards never lowers it.
-              </p>
-            </div>
-
-            <div className="flex w-full flex-col gap-3 md:w-auto md:items-end">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  disabled
-                  variant="outline"
-                  className="rounded-full border-amber-300/20 bg-amber-300/10 px-4 text-amber-700 dark:text-amber-100 hover:bg-amber-300/15"
-                >
-                  <Hammer className="h-4 w-4" />
-                  Mining coming soon
-                </Button>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-edge/10 bg-inset/20 text-copy-55 transition-colors hover:text-copy-80"
-                      aria-label="Mining info"
-                    >
-                      <Info className="h-4 w-4" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent
-                    side="top"
-                    sideOffset={8}
-                    className="max-w-xs border border-edge/10 bg-card dark:bg-[#111827] text-ink"
-                  >
-                    Only people who go through the SQRATCH experience will be
-                    able to mint, based on lifetime earned points.
-                  </TooltipContent>
-                </Tooltip>
+                <ul className="mt-3 space-y-2.5 text-sm text-copy-70">
+                  <li className="flex items-center gap-2.5">
+                    <QrCode className="size-4 shrink-0 text-amber-600/80 dark:text-amber-300/80" aria-hidden="true" />
+                    <span>Scan a SQRATCH QR code while logged in</span>
+                  </li>
+                  <li className="flex items-center gap-2.5">
+                    <GraduationCap className="size-4 shrink-0 text-amber-600/80 dark:text-amber-300/80" aria-hidden="true" />
+                    <span>Complete lessons in an experience</span>
+                  </li>
+                  <li className="flex items-center gap-2.5">
+                    <BookOpen className="size-4 shrink-0 text-amber-600/80 dark:text-amber-300/80" aria-hidden="true" />
+                    <span>Finish a course</span>
+                  </li>
+                </ul>
               </div>
             </div>
           </CardContent>
         </Card>
 
-        <ShopifyRewardsClient currentPoints={totals.spendablePoints} />
-        <Commerce7RewardsClient key={session.user.id} showErrors />
+        <section aria-labelledby="rewards-to-claim" className="space-y-4">
+          <h2 id="rewards-to-claim" className="text-xl font-semibold">
+            Rewards you can claim
+          </h2>
+          <ShopifyRewardsClient />
+          <Commerce7RewardsClient key={session.user.id} showErrors showPoints={false} />
+        </section>
 
-        <Card className="rounded-3xl border border-edge/10 bg-glass-5 backdrop-blur-xl shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.35)]">
+        <Card className="rounded-2xl border border-edge/15 bg-glass-6 py-0 backdrop-blur-xl shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.35)]">
           <CardContent className="p-6">
             <div className="flex items-center justify-between gap-4">
               <div>
-                <h2 className="text-xl font-semibold">Points Activity</h2>
-                <p className="mt-1 text-sm text-copy-55">
-                  Recent activity across QR scans, lessons, courses, rewards,
-                  refunds and bonuses.
+                <h2 className="text-xl font-semibold">Points activity</h2>
+                <p className="mt-1 text-sm text-copy-55 tabular-nums">
+                  Earned {totals.lifetimeEarnedPoints} &middot; Spent {totals.lifetimeSpentPoints} &middot; Returned{" "}
+                  {totals.lifetimeRefundedPoints}
+                </p>
+                <p className="mt-1 text-xs text-copy-45">
+                  Spending points doesn&apos;t reduce your lifetime earnings.
                 </p>
               </div>
             </div>

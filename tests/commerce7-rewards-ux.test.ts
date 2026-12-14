@@ -644,14 +644,14 @@ test("a used coupon reads 'Coupon used' and never shows a reusable code; the Bra
 });
 
 // ── I: status badges ──
-test("offer status is a separate badge with text, green when active and red when inactive", async () => {
+test("offer status is a separate badge with text: green when enabled, neutral (never red) when off", async () => {
   const listed = (id: string, isActive: boolean) => ({ ...offer, id, title: `Offer ${id}`, appliesTo: "ALL_PRODUCTS", rewardMode: "DISCOUNT", isActive, maxTotalRedemptions: 25, maxRedemptionsPerUser: 1, totalClaims: 0, issuedCount: 0, _count: { redemptions: 0 }, commerce7Config: { eligibilityMode: "ANYONE_WITH_CODE", discountEnabled: true }, products: [] });
   const app = await brandForm({ ...brandData, offers: [listed("live", true), listed("paused", false)] });
   const tree = app.render(); const copy = text(tree);
-  assert.doesNotMatch(copy, /Offer live · Active|Offer paused · Inactive/);
-  const badges = nodes(tree).filter((node) => node.type === "span" && /^(Active|Inactive)$/.test(text(node).trim()));
-  assert.deepEqual(badges.map((node) => text(node).trim()), ["Active", "Inactive"]);
-  assert.match(String(badges[0].props.className), /rounded-full/); assert.match(String(badges[0].props.className), /emerald/); assert.match(String(badges[1].props.className), /red/);
+  assert.doesNotMatch(copy, /Offer live · Enabled|Offer paused · Off/);
+  const badges = nodes(tree).filter((node) => node.type === "span" && /^(Enabled|Off)$/.test(text(node).trim()));
+  assert.deepEqual(badges.map((node) => text(node).trim()), ["Enabled", "Off"]);
+  assert.match(String(badges[0].props.className), /rounded-full/); assert.match(String(badges[0].props.className), /emerald/); assert.doesNotMatch(String(badges[1].props.className), /red|emerald/);
   assert.ok(nodes(tree).some((node) => /^h3$|^p$/.test(node.type) && text(node).trim() === "Offer live"), "the title stands on its own");
 });
 
@@ -664,7 +664,7 @@ test("the editor marks Percentage draft-only while Commerce7 percentage units ar
   assert.equal(activeBox(app).props.checked, false); assert.equal(activeBox(app).props.disabled, true); assert.match(text(app.render()), /no sandbox coupon has confirmed that 1500 shows as 15%/);
   const paused = { ...offer, id: "pct", title: "Fifteen Percent", appliesTo: "ALL_PRODUCTS", rewardMode: "DISCOUNT", isActive: true, discountType: "PERCENTAGE", discountAmountCents: null, discountPercentageBasisPoints: 1500, maxTotalRedemptions: 25, maxRedemptionsPerUser: 1, totalClaims: 1, issuedCount: 1, _count: { redemptions: 1 }, commerce7Config: { eligibilityMode: "ANYONE_WITH_CODE", discountEnabled: true }, products: [], eligibility: { state: "BLOCKED", blockers: ["PERCENTAGE_UNVERIFIED"] } };
   const list = await brandForm({ ...gated, offers: [paused] });
-  assert.match(text(list.render()), /15% off/); assert.match(text(list.render()), /New claims are paused\. The reward stays Active; existing claims, issued coupons and granted access are unchanged/);
+  assert.match(text(list.render()), /15% off/); assert.match(text(list.render()), /New claims are paused\. The reward stays enabled; existing claims, issued coupons and granted access are unchanged/);
 });
 
 // ── Final QA: activation reasons beside Active, immediate recalculation, verified percentages, multi-tag drift ──
@@ -700,12 +700,12 @@ test("editing an Active offer that a gate now blocks explains how to save it as 
   (activeBox(app).props.onChange as (e: object) => void)({ target: { checked: false } }); assert.match(text(blockersNote(app)), /can be saved as a draft but cannot be activated yet/);
 });
 
-test("a multi-tag Active offer shows Active and Open for claims, notes that the other tags grant access independently, and can list them", async () => {
+test("a multi-tag enabled offer shows Enabled and Claimable now, notes that the other tags grant access independently, and can list them", async () => {
   const live = { ...offer, id: "rare-access", title: "Rare access", appliesTo: "SPECIFIC_PRODUCTS", rewardMode: "EXCLUSIVE_PRODUCT_ACCESS", isActive: true, maxTotalRedemptions: 25, maxRedemptionsPerUser: 1, totalClaims: 1, issuedCount: 1, editable: false, exclusiveAccessStatus: "CONFIGURED", exclusiveTagCount: 3, _count: { redemptions: 1 }, commerce7Config: { eligibilityMode: "CLAIMANT_ONLY", discountEnabled: false, exclusiveTagTitle: "SQRATCH Rare Wine Test" }, products: [{ externalProductId: "rare" }], eligibility: { state: "READY", blockers: [] } };
   const app = await brandForm({ ...catalogData, offers: [live] });
   const tree = app.render(); const copy = text(tree);
   const badges = nodes(tree).filter((node) => node.type === "span" && /rounded-full/.test(String(node.props.className))).map((node) => text(node).trim());
-  assert.deepEqual(badges, ["Active", "Open for claims"], "stored state and current claimability side by side");
+  assert.deepEqual(badges, ["Enabled", "Claimable now"], "stored state and current claimability side by side");
   assert.match(copy, /Other Customer Tags also grant access/); assert.match(copy, /secured to\s+3\s+Customer Tags/); assert.match(copy, /any of the\s+2\s+other tag\s*s\s+can buy it independently/);
   const card = nodes(tree).find((node) => node.type === "div" && /rounded-xl border p-4 flex/.test(String(node.props.className)) && text(node).includes("Rare access"))!;
   assert.doesNotMatch(text(card), /draft|paused|cannot be activated/i, "no stale multi-tag restriction"); assert.doesNotMatch(text(card), /coupon valid/, "an access-only reward issues no coupon");
@@ -715,7 +715,7 @@ test("a multi-tag Active offer shows Active and Open for claims, notes that the 
   const listed = text(app.render()); assert.match(listed, /SQRATCH Rare Wine Test \(granted by this reward\), Employee, Investor/); assert.doesNotMatch(listed, /uuid-/);
   // Genuine drift (the granted tag removed from the product) still pauses claims beside the Active badge.
   const drifted = await brandForm({ ...catalogData, offers: [{ ...live, exclusiveAccessStatus: "TAG_REMOVED", eligibility: { state: "BLOCKED", blockers: ["TAG_REMOVED"] } }] });
-  assert.deepEqual(nodes(drifted.render()).filter((node) => node.type === "span" && /rounded-full/.test(String(node.props.className))).map((node) => text(node).trim()), ["Active", "New claims paused"]);
+  assert.deepEqual(nodes(drifted.render()).filter((node) => node.type === "span" && /rounded-full/.test(String(node.props.className))).map((node) => text(node).trim()), ["Enabled", "New claims paused"]);
 });
 
 test("a legacy claimant-only discount card says it is no longer offered and Enable is unavailable until a confirmed edit", async () => {
@@ -851,4 +851,14 @@ test("a disconnected Commerce7 shows history read-only: no create form, no edit 
   const label = (offer: string, name: string) => nodes(row(offer)).find((node) => node.type === "Button" && text(node).trim() === name)!;
   assert.equal(label("Offer on", "Edit").props.disabled, true); assert.equal(label("Offer off", "Enable").props.disabled, true); assert.equal(label("Offer on", "Disable").props.disabled, false, "an active offer can still be turned off");
   assert.equal(button(tree, "Check provider result").props.disabled, true);
+});
+
+test("existing offers and claims come before the creation form; the explainer is a disclosure", () => {
+  const source = readFileSync("src/components/rewards/commerce7-brand-rewards.tsx", "utf8");
+  const offers = source.indexOf('<h2 className="text-lg font-medium">Offers</h2>');
+  const claims = source.indexOf("Claims and provider setup");
+  const how = source.indexOf("How Commerce7 rewards work");
+  const form = source.indexOf("<form ref={formRef}");
+  assert.ok(offers > 0 && offers < claims && claims < how && how < form);
+  assert.match(source, /howOpen \?\? data\.offers\.length === 0/);
 });

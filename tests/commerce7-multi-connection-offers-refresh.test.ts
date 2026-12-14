@@ -76,10 +76,10 @@ describe("Store page Commerce7 controls per connection", () => {
     assert.ok(!/storefrontUrl: next\.storefrontUrl/.test(source), "a non-active connection must never receive the active connection's settings");
   });
 
-  test("1e. OrderIngestionHealthCard keeps its shape: no props, keyed by connectionId", () => {
+  test("1e. OrderIngestionHealthCard stays keyed by connectionId and takes only the provider", () => {
     const source = read(CLIENT);
-    assert.match(source, /function OrderIngestionHealthCard\(\) \{/);
-    assert.match(source, /<OrderIngestionHealthCard key=\{connection\.connectionId\} \/>/);
+    assert.match(source, /function OrderIngestionHealthCard\(\{ provider \}: \{ provider: string \}\) \{/);
+    assert.match(source, /<OrderIngestionHealthCard key=\{connection\.connectionId\} provider=\{connection\.provider\} \/>/);
   });
 
   test("1f. disconnect and reconnect still act on the item's own connectionId via the server routes", () => {

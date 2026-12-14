@@ -268,3 +268,20 @@ test("experiences page shows creator display name only", () => {
   assert.match(page, /by \{experience\.creatorName\}/);
   assert.doesNotMatch(page, /email/i);
 });
+
+import { nextReadinessStep } from "@/lib/campaign-readiness";
+
+test("nextReadinessStep promotes the first blocker, then the first warning, never optional items", () => {
+  const item = (id: string, level: string) => ({ id, level, message: id, href: "/x", linkLabel: "Go" }) as never;
+  assert.equal(nextReadinessStep({ ready: true, items: [] }), null);
+  assert.equal(nextReadinessStep({ ready: true, items: [item("A", "OPTIONAL"), item("B", "PROVIDER_LIMITATION")] }), null);
+  assert.equal(nextReadinessStep({ ready: false, items: [item("A", "WARNING"), item("B", "BLOCKER")] })?.message, "B");
+  assert.equal(nextReadinessStep({ ready: false, items: [item("A", "OPTIONAL"), item("B", "WARNING")] })?.message, "B");
+});
+
+test("campaign workspace tabs use short labels", () => {
+  const labels = campaignWorkspaceTabs("c1", "Spring").map((tab) => tab.label);
+  assert.ok(labels.includes("Overview"));
+  assert.ok(labels.includes("Brand rewards"));
+  assert.ok(!labels.some((label) => label.includes("/")));
+});

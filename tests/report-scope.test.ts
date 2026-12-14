@@ -282,7 +282,10 @@ describe("order explorer date range and basis", () => {
 
   test("keyset ordering and tenant filters are untouched", () => {
     const route = read("src/app/api/brand/commerce/orders/route.ts");
-    assert.match(route, /orderBy: \[\{ createdAt: "desc" \}, \{ id: "desc" \}\]/);
+    // The ordering is chosen by the sort; the keyset still ends in createdAt, id.
+    assert.match(route, /orderBy: orderByForSort\(input\.sort\)/);
+    const orderList = read("src/lib/commerce/order-list.ts");
+    assert.match(orderList, /\[\{ createdAt: "desc" \}, \{ id: "desc" \}\]/);
     assert.match(route, /where: buildOrderListWhere\(input\)/);
     assert.match(route, /const brandId = context\.membership\.brand\.id/);
     assert.match(route, /INVALID_DATE_BASIS/);

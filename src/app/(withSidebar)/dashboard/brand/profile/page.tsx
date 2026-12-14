@@ -3,6 +3,8 @@
 import { useBrandFetch, useBrandRawFetch } from "@/components/brand/brand-fetch";
 
 import { useEffect, useRef, useState } from "react";
+import { ImageIcon } from "lucide-react";
+import { toast } from "sonner";
 import { BrandPageShell } from "@/components/brand/page-shell";
 import {
   deleteUploadedAsset,
@@ -10,9 +12,9 @@ import {
   fetchJson,
   getErrorMessage,
 } from "@/components/experience/client-utils";
-import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { snapshotOf, useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 
@@ -165,6 +167,7 @@ export default function BrandProfilePage() {
         URL.revokeObjectURL(coverPreview);
         setCoverPreview(null);
       }
+      toast.success(exists ? "Brand settings saved." : "Brand profile created.");
       setExists(true);
     } catch (submitError) {
       if (isDefiniteSaveRejection(submitError)) {
@@ -206,19 +209,30 @@ export default function BrandProfilePage() {
 
   return (
     <BrandPageShell
-      title="Brand Profile"
-      description="Manage the brand identity used on campaign pages, QR flows, and Shopify connections."
+      title="Brand settings"
+      description="Manage the brand identity used on campaign pages, QR flows, and commerce connections."
     >
-      <PageCard>
-        {loading ? (
+      {loading ? (
+        <section className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
           <p className="text-sm text-copy-65">Loading brand profile...</p>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="grid gap-5 lg:grid-cols-2">
-              <div className="space-y-2">
-                <label className="text-sm text-copy-70">Brand name</label>
+        </section>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-5">
+          <section className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
+            <h2 className="text-lg font-semibold text-ink">Brand details</h2>
+            <p className="mt-1 text-sm text-copy-55">
+              Core identity shown on campaign pages and QR experiences.
+            </p>
+
+            <div className="mt-4 grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="brand-name" className="text-xs font-medium text-copy-70">
+                  Brand name
+                </Label>
                 <Input
+                  id="brand-name"
                   value={form.name}
+                  placeholder="Your brand name"
                   onChange={(event) => {
                     const name = event.target.value;
                     setForm((current) => ({
@@ -227,13 +241,18 @@ export default function BrandProfilePage() {
                       slug: slugTouched ? current.slug : slugifyValue(name),
                     }));
                   }}
-                  className="border-edge/10 bg-inset/20 text-ink"
+                  className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
                 />
               </div>
-              <div className="space-y-2">
-                <label className="text-sm text-copy-70">Slug</label>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="brand-slug" className="text-xs font-medium text-copy-70">
+                  Slug
+                </Label>
                 <Input
+                  id="brand-slug"
                   value={form.slug}
+                  placeholder="your-brand-slug"
                   onChange={(event) => {
                     setSlugTouched(true);
                     setForm((current) => ({
@@ -241,43 +260,78 @@ export default function BrandProfilePage() {
                       slug: slugifyValue(event.target.value),
                     }));
                   }}
-                  className="border-edge/10 bg-inset/20 text-ink"
+                  className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
                 />
               </div>
-            </div>
 
-            <div className="grid gap-5 lg:grid-cols-2">
-              <div className="space-y-2">
-                <label className="text-sm text-copy-70">Website</label>
+              <div className="space-y-1.5 sm:col-span-2 lg:col-span-1">
+                <Label htmlFor="brand-website" className="text-xs font-medium text-copy-70">
+                  Website
+                </Label>
                 <Input
+                  id="brand-website"
                   value={form.websiteUrl}
+                  placeholder="https://example.com"
                   onChange={(event) =>
                     setForm((current) => ({
                       ...current,
                       websiteUrl: event.target.value,
                     }))
                   }
-                  className="border-edge/10 bg-inset/20 text-ink"
+                  className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
                 />
               </div>
-              <div className="space-y-2">
-                <label className="text-sm text-copy-70">Logo</label>
-                <div className="overflow-hidden rounded-2xl border border-edge/10 bg-glass-5">
-                  <div className="flex h-28 items-center justify-center bg-inset/25">
+            </div>
+
+            <div className="mt-4 space-y-1.5">
+              <Label htmlFor="brand-description" className="text-xs font-medium text-copy-70">
+                Description
+              </Label>
+              <Textarea
+                id="brand-description"
+                value={form.description}
+                placeholder="Tell customers about your brand..."
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    description: event.target.value,
+                  }))
+                }
+                className="min-h-28 rounded-lg border-edge/15 bg-inset/20 text-ink"
+              />
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
+            <h2 className="text-lg font-semibold text-ink">Brand imagery</h2>
+            <p className="mt-1 text-sm text-copy-55">
+              Logo and cover banner displayed across your brand storefront and campaigns.
+            </p>
+
+            <div className="mt-4 grid items-stretch gap-5 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.4fr)]">
+              <div className="flex flex-col space-y-1.5">
+                <Label htmlFor="brand-logo-url" className="text-xs font-medium text-copy-70">
+                  Logo
+                </Label>
+                <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-edge/10 bg-inset/20">
+                  <div className="flex h-40 items-center justify-center bg-inset/30">
                     {logoPreview || form.logoUrl ? (
                       <>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={logoPreview || form.logoUrl}
                           alt={`${form.name || "Brand"} logo`}
-                          className="h-16 w-16 rounded-full object-cover"
+                          className="h-20 w-20 rounded-full border border-edge/15 object-cover"
                         />
                       </>
                     ) : (
-                      <span className="text-xs text-copy-45">No logo</span>
+                      <div className="flex flex-col items-center gap-1.5 text-copy-45">
+                        <ImageIcon className="h-5 w-5" aria-hidden="true" />
+                        <span className="text-xs">No logo</span>
+                      </div>
                     )}
                   </div>
-                  <div className="space-y-3 border-t border-edge/10 p-4">
+                  <div className="flex flex-1 flex-col justify-between gap-3 border-t border-edge/10 p-4">
                     <input
                       ref={logoInputRef}
                       type="file"
@@ -295,22 +349,44 @@ export default function BrandProfilePage() {
                       disabled={saving}
                       className="hidden"
                     />
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Button
                         type="button"
                         variant="outline"
+                        size="sm"
                         onClick={() => logoInputRef.current?.click()}
                         disabled={saving}
-                        className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+                        className="h-9 rounded-full border-edge/20 bg-transparent px-4 text-ink hover:bg-glass-10"
                       >
-                        {logoFile ? "Logo selected" : "Upload logo"}
+                        {logoFile ? "Change logo" : "Upload logo"}
                       </Button>
+                      {logoFile ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={saving}
+                          onClick={() => {
+                            if (logoPreview) {
+                              URL.revokeObjectURL(logoPreview);
+                              setLogoPreview(null);
+                            }
+                            setLogoFile(null);
+                          }}
+                          className="h-9 rounded-full text-copy-65 hover:text-ink"
+                        >
+                          Cancel
+                        </Button>
+                      ) : null}
                       <p className="text-xs text-copy-45">
                         PNG, JPG, JPEG, WEBP up to 5 MB.
                       </p>
                     </div>
                     <Input
+                      id="brand-logo-url"
                       value={form.logoUrl}
+                      placeholder="Or paste logo image URL..."
+                      aria-label="Logo URL"
                       onChange={(event) => {
                         if (logoPreview) {
                           URL.revokeObjectURL(logoPreview);
@@ -322,109 +398,126 @@ export default function BrandProfilePage() {
                           logoUrl: event.target.value,
                         }));
                       }}
-                      className="border-edge/10 bg-inset/20 text-ink"
+                      className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col space-y-1.5">
+                <Label htmlFor="brand-cover-url" className="text-xs font-medium text-copy-70">
+                  Cover image
+                </Label>
+                <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-edge/10 bg-inset/20">
+                  <div className="flex h-40 items-center justify-center bg-inset/30">
+                    {coverPreview || form.coverImageUrl ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={coverPreview || form.coverImageUrl}
+                          alt={`${form.name || "Brand"} cover`}
+                          className="h-full w-full object-cover"
+                        />
+                      </>
+                    ) : (
+                      <div className="flex flex-col items-center gap-1.5 text-copy-45">
+                        <ImageIcon className="h-5 w-5" aria-hidden="true" />
+                        <span className="text-xs">No cover image</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-1 flex-col justify-between gap-3 border-t border-edge/10 p-4">
+                    <input
+                      ref={coverInputRef}
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.webp"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (!file) return;
+                        setCoverFile(file);
+                        if (coverPreview) {
+                          URL.revokeObjectURL(coverPreview);
+                        }
+                        setCoverPreview(URL.createObjectURL(file));
+                        event.target.value = "";
+                      }}
+                      disabled={saving}
+                      className="hidden"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => coverInputRef.current?.click()}
+                        disabled={saving}
+                        className="h-9 rounded-full border-edge/20 bg-transparent px-4 text-ink hover:bg-glass-10"
+                      >
+                        {coverFile ? "Change cover" : "Upload cover"}
+                      </Button>
+                      {coverFile ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={saving}
+                          onClick={() => {
+                            if (coverPreview) {
+                              URL.revokeObjectURL(coverPreview);
+                              setCoverPreview(null);
+                            }
+                            setCoverFile(null);
+                          }}
+                          className="h-9 rounded-full text-copy-65 hover:text-ink"
+                        >
+                          Cancel
+                        </Button>
+                      ) : null}
+                      <p className="text-xs text-copy-45">
+                        PNG, JPG, JPEG, WEBP up to 5 MB.
+                      </p>
+                    </div>
+                    <Input
+                      id="brand-cover-url"
+                      value={form.coverImageUrl}
+                      placeholder="Or paste cover image URL..."
+                      aria-label="Cover image URL"
+                      onChange={(event) => {
+                        if (coverPreview) {
+                          URL.revokeObjectURL(coverPreview);
+                          setCoverPreview(null);
+                        }
+                        setCoverFile(null);
+                        setForm((current) => ({
+                          ...current,
+                          coverImageUrl: event.target.value,
+                        }));
+                      }}
+                      className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
                     />
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="space-y-2">
-              <label className="text-sm text-copy-70">Cover image</label>
-              <div className="overflow-hidden rounded-2xl border border-edge/10 bg-glass-5">
-                <div className="aspect-[16/6] bg-inset/25">
-                  {coverPreview || form.coverImageUrl ? (
-                    <>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={coverPreview || form.coverImageUrl}
-                        alt={`${form.name || "Brand"} cover`}
-                        className="h-full w-full object-cover"
-                      />
-                    </>
-                  ) : (
-                    <div className="flex h-full items-center justify-center text-xs text-copy-45">
-                      No cover image
-                    </div>
-                  )}
-                </div>
-                <div className="space-y-3 border-t border-edge/10 p-4">
-                  <input
-                    ref={coverInputRef}
-                    type="file"
-                    accept=".png,.jpg,.jpeg,.webp"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      if (!file) return;
-                      setCoverFile(file);
-                      if (coverPreview) {
-                        URL.revokeObjectURL(coverPreview);
-                      }
-                      setCoverPreview(URL.createObjectURL(file));
-                      event.target.value = "";
-                    }}
-                    disabled={saving}
-                    className="hidden"
-                  />
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => coverInputRef.current?.click()}
-                      disabled={saving}
-                      className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
-                    >
-                      {coverFile ? "Cover selected" : "Upload cover"}
-                    </Button>
-                    <p className="text-xs text-copy-45">
-                      PNG, JPG, JPEG, WEBP up to 5 MB.
-                    </p>
-                  </div>
-                  <Input
-                    value={form.coverImageUrl}
-                    onChange={(event) => {
-                      if (coverPreview) {
-                        URL.revokeObjectURL(coverPreview);
-                        setCoverPreview(null);
-                      }
-                      setCoverFile(null);
-                      setForm((current) => ({
-                        ...current,
-                        coverImageUrl: event.target.value,
-                      }));
-                    }}
-                    className="border-edge/10 bg-inset/20 text-ink"
-                  />
-                </div>
-              </div>
+            {error ? (
+              <p role="alert" className="mt-4 text-sm text-red-700 dark:text-red-300">
+                {error}
+              </p>
+            ) : null}
+
+            <div className="mt-5 flex items-center justify-end border-t border-edge/10 pt-4">
+              <Button
+                type="submit"
+                disabled={saving || !form.name.trim() || !form.slug.trim()}
+                className="h-9 rounded-full border border-edge bg-primary px-5 text-primary-foreground"
+              >
+                {saving ? "Saving..." : exists ? "Save profile" : "Create profile"}
+              </Button>
             </div>
-
-            <div className="space-y-2">
-              <label className="text-sm text-copy-70">Description</label>
-              <Textarea
-                value={form.description}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    description: event.target.value,
-                  }))
-                }
-                className="min-h-[160px] border-edge/10 bg-inset/20 text-ink"
-              />
-            </div>
-
-            {error && <p className="text-sm text-red-700 dark:text-red-300">{error}</p>}
-
-            <Button
-              type="submit"
-              disabled={saving || !form.name.trim() || !form.slug.trim()}
-              className="rounded-full border border-edge bg-primary text-primary-foreground"
-            >
-              {saving ? "Saving..." : exists ? "Save profile" : "Create profile"}
-            </Button>
-          </form>
-        )}
-      </PageCard>
+          </section>
+        </form>
+      )}
     </BrandPageShell>
   );
 }

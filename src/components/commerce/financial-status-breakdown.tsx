@@ -1,4 +1,3 @@
-import { PageCard } from "@/components/experience/experience-shell";
 import {
   CONVERSION_LIMITATIONS_NOTE,
   FINANCIAL_STATUS_LABELS,
@@ -18,7 +17,7 @@ export function FinancialStatusBreakdown({
   cancelledOrders: number;
 }) {
   return (
-    <PageCard>
+    <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 text-ink backdrop-blur-xl">
       <h3 className="text-lg font-semibold">Orders by payment status</h3>
       <p className="mt-1 text-xs text-copy-45">
         These are the orders behind the order-value figures above.
@@ -42,6 +41,6 @@ export function FinancialStatusBreakdown({
         </p>
       )}
       <p className="mt-3 text-xs text-copy-45">{CONVERSION_LIMITATIONS_NOTE}</p>
-    </PageCard>
+    </div>
   );
 }

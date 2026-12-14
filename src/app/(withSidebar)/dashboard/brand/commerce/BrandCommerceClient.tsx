@@ -9,6 +9,7 @@ import { fetchJson, getErrorMessage } from "@/components/experience/client-utils
 import { ConfirmDestructive } from "@/components/confirm-destructive";
 import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
+import { ORDER_ATTRIBUTION_SUPPORTED } from "@/lib/commerce/conversion-analytics-client";
 import {
   nextDiagnosticsRefreshKey,
   parseCommerce7Diagnostics,
@@ -121,7 +122,7 @@ function ConnectionsOverview({
           </button>
         </p>
       ) : null}
-      <ul className="grid gap-3 lg:grid-cols-2">
+      <ul className={data.connections.length === 1 ? "grid gap-3" : "grid gap-3 lg:grid-cols-2"}>
         {data.connections.map((item) => {
           const state = STATE_STYLES[item.status] ?? STATE_STYLES.PENDING;
           return (
@@ -146,15 +147,9 @@ function ConnectionsOverview({
                   </dd>
                 </div>
               </dl>
-              {item.status === "REQUIRES_RECONNECT" || item.status === "ERROR" ? (
+              {(item.status === "REQUIRES_RECONNECT" || item.status === "ERROR") && item.provider !== "SHOPIFY" ? (
                 <p className="mt-3 text-sm">
-                  {item.provider === "SHOPIFY" ? (
-                    <a className="underline" href="/dashboard/brand/shopify">
-                      Reconnect on the Shopify page
-                    </a>
-                  ) : (
-                    "Open the SQRATCH app in your Commerce7 admin to reconnect this store."
-                  )}
+                  Open the SQRATCH app in your Commerce7 admin to reconnect this store.
                 </p>
               ) : null}
               {item.provider === "COMMERCE7" ? (
@@ -466,9 +461,11 @@ function formatLag(ms: number | null): string {
  * blocks the rest of the Store page.
  */
 // Remount per connection (the parent passes `key`) so a different connection reloads the figures.
-function OrderIngestionHealthCard() {
+function OrderIngestionHealthCard({ provider }: { provider: string }) {
   const [health, setHealth] = useState<IngestionHealth | null>(null);
   const [failed, setFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const attributionSupported = ORDER_ATTRIBUTION_SUPPORTED[provider] !== false;
 
   const loadHealth = useCallback(async (isCancelled: () => boolean) => {
     setHealth(null);
@@ -487,13 +484,18 @@ function OrderIngestionHealthCard() {
     return () => {
       cancelled = true;
     };
-  }, [loadHealth]);
+  }, [loadHealth, reloadKey]);
 
   return (
     <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4 space-y-3">
       <p className="text-sm font-semibold text-copy-85">Recent orders</p>
       {failed ? (
-        <p className="text-sm text-copy-55">Order health is unavailable right now.</p>
+        <p role="alert" className="text-sm text-copy-55">
+          Order health is unavailable right now.{" "}
+          <button type="button" className="underline" onClick={() => setReloadKey((n) => n + 1)}>
+            Retry
+          </button>
+        </p>
       ) : !health ? (
         <p className="text-sm text-copy-65">Loading...</p>
       ) : health.sampleSize === 0 ? (
@@ -511,7 +513,9 @@ function OrderIngestionHealthCard() {
           <div className="flex justify-between gap-3">
             <dt className="text-copy-55">With attribution evidence</dt>
             <dd className="text-copy-80">
-              {health.attributedOrders} of {health.sampleSize} recent orders
+              {attributionSupported
+                ? `${health.attributedOrders} of ${health.sampleSize} recent orders`
+                : "Not available for Commerce7 yet"}
             </dd>
           </div>
         </dl>
@@ -765,7 +769,7 @@ export function BrandCommerceClient() {
               </p>
             </div>
 
-            {connection ? <OrderIngestionHealthCard key={connection.connectionId} /> : null}
+            {connection ? <OrderIngestionHealthCard key={connection.connectionId} provider={connection.provider} /> : null}
 
             {!connection ? (
               <p className="text-xs leading-5 text-copy-50">
@@ -776,23 +780,35 @@ export function BrandCommerceClient() {
                 , or install the SQRATCH app from your Commerce7 admin and link
                 it to this brand.
               </p>
-            ) : connection.provider === "SHOPIFY" ? (
-              <Button asChild variant="outline" className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10">
-                <a href="/dashboard/brand/shopify">Manage Shopify connection</a>
-              </Button>
             ) : null}
 
-            <div className="flex flex-wrap gap-3">
-              <Button asChild className="rounded-full border border-edge bg-primary text-primary-foreground hover:bg-primary/90">
-                <a href="/dashboard/brand/products">View products</a>
-              </Button>
-              {connection ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-edge/10 pt-5">
+              <div className="flex flex-wrap items-center gap-3">
+                <Button asChild className="rounded-full border border-edge bg-primary text-primary-foreground hover:bg-primary/90">
+                  <a href="/dashboard/brand/products">View products</a>
+                </Button>
+                {connection ? (
+                  <Button
+                    asChild
+                    variant="outline"
+                    className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+                  >
+                    <Link href="/dashboard/brand/commerce/orders">Order operations</Link>
+                  </Button>
+                ) : null}
+              </div>
+
+              {connection?.provider === "SHOPIFY" ? (
                 <Button
                   asChild
                   variant="outline"
-                  className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+                  className={
+                    connection.status === "REQUIRES_RECONNECT" || connection.status === "ERROR"
+                      ? "rounded-full border-amber-400/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-200"
+                      : "rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+                  }
                 >
-                  <Link href="/dashboard/brand/commerce/orders">Order operations</Link>
+                  <a href="/dashboard/brand/shopify">Manage Shopify connection</a>
                 </Button>
               ) : null}
             </div>

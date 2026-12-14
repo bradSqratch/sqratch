@@ -4,15 +4,34 @@ import { useBrandRawFetch } from "@/components/brand/brand-fetch";
 
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Package, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  History,
+  Package,
+  RefreshCw,
+  Search,
+} from "lucide-react";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
+  describeConnectionStatus,
+  type StatusConnectionState,
+  type StatusProvider,
+} from "@/lib/commerce/connection-status-view";
 import { BrandPageShell } from "@/components/brand/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { brandProductLinks } from "@/lib/commerce/product-link-display";
-import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import {
   buildProductQueryString,
   DISPLAY_ORDER_MAX,
@@ -220,38 +239,68 @@ function SyncRunHistory({ connectionId }: { connectionId: string }) {
   }, [connectionId]);
 
   return (
-    <PageCard>
-      <p className="text-sm font-semibold text-copy-85">Sync history</p>
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-copy-85">Sync history</p>
+        {!loading && !error && runs.length > 0 ? (
+          <span className="text-xs text-copy-50">
+            Last {runs.length} {runs.length === 1 ? "run" : "runs"}
+          </span>
+        ) : null}
+      </div>
       {loading ? (
-        <p className="mt-3 text-sm text-copy-65">Loading sync history...</p>
+        <p className="text-sm text-copy-65">Loading sync history...</p>
       ) : error ? (
-        <p className="mt-3 text-sm text-red-700 dark:text-red-300">{error}</p>
+        <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
       ) : runs.length === 0 ? (
-        <p className="mt-3 text-sm text-copy-65">No sync runs recorded yet for this store.</p>
+        <p className="text-sm text-copy-65">No sync runs recorded yet for this store.</p>
       ) : (
-        <div className="mt-3 max-h-80 space-y-2 overflow-y-auto pr-1">
+        <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1">
           {runs.map((run) => (
-            <div key={run.id} className="rounded-xl border border-edge/10 bg-inset/20 p-3">
+            <div key={run.id} className="rounded-xl border border-edge/10 bg-inset/25 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-copy-60">{formatDateTime(run.startedAt)}</p>
-                <span className={`rounded-full border px-3 py-1 text-xs ${syncRunStatusToneClass(run.status)}`}>
+                <p className="text-xs font-medium text-copy-80">{formatDateTime(run.startedAt)}</p>
+                <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${syncRunStatusToneClass(run.status)}`}>
                   {SYNC_RUN_STATUS_LABELS[run.status] ?? run.status}
                 </span>
               </div>
-              <p className="mt-2 text-xs text-copy-50">
-                Fetched {run.fetchedCount}, created {run.createdCount}, updated {run.updatedCount}, unchanged{" "}
-                {run.unchangedCount}, unavailable {run.markedUnavailableCount}
-                {run.failedCount > 0 ? `, failed ${run.failedCount}` : ""}
-                {run.hasNextPage ? " — truncated" : ""}
-              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-copy-55">
+                <span>Fetched {run.fetchedCount}</span>
+                <span aria-hidden="true" className="text-copy-30">·</span>
+                <span>Created {run.createdCount}</span>
+                <span aria-hidden="true" className="text-copy-30">·</span>
+                <span>Updated {run.updatedCount}</span>
+                <span aria-hidden="true" className="text-copy-30">·</span>
+                <span>Unchanged {run.unchangedCount}</span>
+                <span aria-hidden="true" className="text-copy-30">·</span>
+                <span>Unavailable {run.markedUnavailableCount}</span>
+                {run.failedCount > 0 ? (
+                  <>
+                    <span aria-hidden="true" className="text-copy-30">·</span>
+                    <span className="font-medium text-red-700 dark:text-red-300">
+                      Failed {run.failedCount}
+                    </span>
+                  </>
+                ) : null}
+                {run.hasNextPage ? (
+                  <>
+                    <span aria-hidden="true" className="text-copy-30">·</span>
+                    <span className="font-medium text-amber-700 dark:text-amber-300">
+                      Truncated
+                    </span>
+                  </>
+                ) : null}
+              </div>
               {run.failureSummary ? (
-                <p className="mt-1 text-xs text-amber-700 dark:text-amber-200/80">{run.failureSummary}</p>
+                <p className="mt-2 rounded-lg border border-amber-400/20 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-700 dark:text-amber-200/90">
+                  {run.failureSummary}
+                </p>
               ) : null}
             </div>
           ))}
         </div>
       )}
-    </PageCard>
+    </div>
   );
 }
 
@@ -390,7 +439,9 @@ export function BrandProductsClient() {
     }
   }, []);
 
+  const [statusLoad, setStatusLoad] = useState<"loading" | "error" | "ok">("loading");
   const loadBrandStatus = useCallback(async () => {
+    setStatusLoad("loading");
     try {
       // PHASE 16C2: provider-neutral — never assumes Shopify. Whichever
       // provider the brand is actually connected to (or none) comes back
@@ -399,8 +450,10 @@ export function BrandProductsClient() {
         "/api/brand/commerce/status",
       );
       setBrandStatus(status);
+      setStatusLoad("ok");
     } catch {
-      // Non-fatal — the connected-store summary just stays blank.
+      // Non-fatal for the list, but the status line must say it is unknown, not "not connected".
+      setStatusLoad("error");
     }
   }, []);
 
@@ -452,15 +505,25 @@ export function BrandProductsClient() {
   const isConnected = displayConnection?.isConnected === true;
   const canSync = syncTargetConnection?.isConnected === true && !selectionRequired;
 
-  const lastSyncLabel = useMemo(() => {
-    const run = meta?.lastSyncRun;
-    if (!run) return "Never synced";
-    if (run.status === "SUCCEEDED" || run.status === "PARTIAL") {
-      return formatDateTime(run.finishedAt);
-    }
-    if (run.status === "RUNNING") return "Sync in progress";
-    return "Last attempt did not complete";
-  }, [meta]);
+  // One status sentence, decided by the same helper the Overview and Rewards use.
+  // This page only knows the latest run, so a failed run is a warning and an old
+  // catalog is never a reconnect reason.
+  const statusView = useMemo(() => {
+    const run = meta?.lastSyncRun ?? null;
+    const completed = run && (run.status === "SUCCEEDED" || run.status === "PARTIAL");
+    return describeConnectionStatus({
+      // A connection read from the live list is already known; only an unresolved status is "unknown".
+      load: displayConnection ? "ok" : statusLoad === "ok" && connectionsListStatus === "ready" ? "ok" : statusLoad === "error" ? "error" : "loading",
+      provider: (displayConnection?.provider as StatusProvider | undefined) ?? null,
+      status: (displayConnection?.status as StatusConnectionState | undefined) ?? null,
+      lastCompletedSyncAt: completed ? run.finishedAt : null,
+      // Only the latest run is known here, so before the list loads, or while a run is in
+      // progress or failed, "never synced" would be a guess.
+      syncHistory: meta && (run === null || completed) ? "available" : "unavailable",
+      lastAttempt: run && run.status !== "SUCCEEDED" ? { status: run.status } : null,
+    });
+  }, [meta, displayConnection, statusLoad, connectionsListStatus]);
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   async function runSync() {
     // PHASE 16C2: the button is already disabled when this is true, but the
@@ -697,108 +760,171 @@ export function BrandProductsClient() {
         </Button>
       }
     >
-      <PageCard>
-        <div className="space-y-5">
-          <div className="grid gap-4 lg:grid-cols-3">
-            <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
-              <p className="text-sm text-copy-55">Connected store</p>
-              <p className="mt-2 text-sm text-copy-80">
-                {displayConnection?.externalAccountId || "Not connected"}
-              </p>
-              {displayConnection ? (
-                <span className="mt-2 inline-flex rounded-full border border-edge/15 bg-glass-5 px-3 py-1 text-xs text-copy-70">
-                  {providerLabel}
-                </span>
+      <div
+        className={cn(
+          "rounded-2xl border px-5 py-3.5 backdrop-blur-xl",
+          statusView.tone === "warning"
+            ? "border-amber-400/25 bg-amber-500/10"
+            : statusView.tone === "danger"
+              ? "border-red-400/25 bg-red-500/10"
+              : "border-edge/15 bg-glass-6",
+        )}
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-start gap-3">
+            {statusView.tone === "warning" || statusView.tone === "danger" ? (
+              <AlertTriangle
+                className={cn(
+                  "mt-0.5 size-4 shrink-0",
+                  statusView.tone === "warning"
+                    ? "text-amber-600 dark:text-amber-300"
+                    : "text-red-600 dark:text-red-300",
+                )}
+              />
+            ) : statusView.tone === "ok" ? (
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+            ) : null}
+            <p className="min-w-0 text-sm leading-snug">
+              <span
+                className={cn(
+                  "font-medium",
+                  statusView.tone === "warning"
+                    ? "text-amber-800 dark:text-amber-200"
+                    : statusView.tone === "danger"
+                      ? "text-red-800 dark:text-red-200"
+                      : "text-copy-85",
+                )}
+              >
+                {statusView.headline}
+              </span>
+              {displayConnection?.externalAccountId ? (
+                <span className="text-copy-55"> &middot; {displayConnection.externalAccountId}</span>
               ) : null}
-            </div>
-            <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
-              <p className="text-sm text-copy-55">Connection status</p>
-              <p className="mt-2 text-lg font-semibold">
-                {isConnected
-                  ? "Connected"
-                  : displayConnection?.status === "UNINSTALLED"
-                    ? "Uninstalled"
-                    : displayConnection?.status === "REQUIRES_RECONNECT"
-                      ? "Needs reconnect"
-                      : "Not connected"}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-edge/10 bg-inset/20 p-4">
-              <p className="text-sm text-copy-55">Last successful sync</p>
-              <p className="mt-2 text-sm text-copy-80">{lastSyncLabel}</p>
-            </div>
+              {statusView.detail ? (
+                <span className="text-copy-65"> &middot; {statusView.detail}</span>
+              ) : null}
+            </p>
           </div>
 
-          {syncNotice ? (
-            <div className={`rounded-2xl border p-4 text-sm ${toneClass(syncNotice.tone)}`}>
-              {syncNotice.message}
+          {statusView.action?.kind === "retry" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void loadBrandStatus()}
+              className="shrink-0 rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+            >
+              {statusView.action.label}
+            </Button>
+          ) : statusView.action?.kind === "reconnect" || statusView.action?.kind === "connect" ? (
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className={cn(
+                "shrink-0 rounded-full",
+                statusView.tone === "warning"
+                  ? "border-amber-400/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-200"
+                  : statusView.tone === "danger"
+                    ? "border-red-400/40 bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:text-red-200"
+                    : "border-edge/20 bg-transparent text-ink hover:bg-glass-10",
+              )}
+            >
+              <a href={statusView.action.href}>{statusView.action.label}</a>
+            </Button>
+          ) : null}
+        </div>
+        {syncNotice ? (
+          <div className={`mt-3 rounded-xl border px-4 py-3 text-sm ${toneClass(syncNotice.tone)}`}>
+            {syncNotice.message}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-4 backdrop-blur-xl">
+        <div
+          className={cn(
+            "grid items-start gap-4",
+            connections.length > 1
+              ? "md:grid-cols-[minmax(0,1fr)_200px_240px]"
+              : "md:grid-cols-[minmax(0,1fr)_220px]",
+          )}
+        >
+          <div className="space-y-1.5">
+            <Label htmlFor="products-search" className="text-xs font-medium text-copy-70">
+              Search
+            </Label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-copy-45" />
+              <Input
+                id="products-search"
+                value={q}
+                onChange={(event) => setQ(event.target.value)}
+                placeholder="Search by title or SKU"
+                className="h-9 rounded-lg border-edge/15 bg-inset/20 pl-9 text-ink"
+              />
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="products-status" className="text-xs font-medium text-copy-70">
+              Product status
+            </Label>
+            <div className="relative">
+              <select
+                id="products-status"
+                value={availability}
+                onChange={(event) => setAvailability(event.target.value as AvailabilityFilter)}
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="available">Active</option>
+                <option value="unavailable">Unavailable</option>
+                <option value="all">All</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
+          </div>
+          {connections.length > 1 ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="products-store" className="text-xs font-medium text-copy-70">
+                Store{selectionRequired ? " (select one to sync)" : ""}
+              </Label>
+              <div className="relative">
+                <select
+                  id="products-store"
+                  value={connectionId}
+                  onChange={(event) => setConnectionId(event.target.value)}
+                  className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <option value="">All stores (browse only)</option>
+                  {connections.map((connection) => (
+                    <option key={connection.connectionId} value={connection.connectionId}>
+                      {connection.provider === "SHOPIFY"
+                        ? "Shopify"
+                        : connection.provider === "COMMERCE7"
+                          ? "Commerce7"
+                          : connection.provider}
+                      {" — "}
+                      {connection.displayName || connection.externalAccountId}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+              </div>
             </div>
           ) : null}
-          <p className="text-xs leading-5 text-copy-50">
-            Changes made in {providerLabel || "your store"}, including changing a product between Active and Draft,
-            appear in SQRATCH after the next successful product sync.
-          </p>
         </div>
-      </PageCard>
-
-      {displayConnection ? <SyncRunHistory connectionId={displayConnection.connectionId} /> : null}
-
-      <PageCard>
-        <div className="flex flex-col gap-4 md:flex-row md:flex-wrap md:items-end">
-          <label className="min-w-[220px] flex-1 space-y-2 text-sm text-copy-70">
-            <span>Search</span>
-            <Input
-              value={q}
-              onChange={(event) => setQ(event.target.value)}
-              placeholder="Search by title or SKU"
-              className="border-edge/10 bg-inset/20 text-ink"
-            />
-          </label>
-          <label className="space-y-2 text-sm text-copy-70">
-            <span>Product status</span>
-            <select
-              value={availability}
-              onChange={(event) => setAvailability(event.target.value as AvailabilityFilter)}
-              className="h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-            >
-              <option value="available">Active</option>
-              <option value="unavailable">Inactive</option>
-              <option value="all">All</option>
-            </select>
-          </label>
-          {connections.length > 1 ? (
-            <label className="space-y-2 text-sm text-copy-70">
-              <span>Store{selectionRequired ? " (select one to sync)" : ""}</span>
-              <select
-                value={connectionId}
-                onChange={(event) => setConnectionId(event.target.value)}
-                className="h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-              >
-                <option value="">All stores (browse only)</option>
-                {connections.map((connection) => (
-                  <option key={connection.connectionId} value={connection.connectionId}>
-                    {connection.provider === "SHOPIFY"
-                      ? "Shopify"
-                      : connection.provider === "COMMERCE7"
-                        ? "Commerce7"
-                        : connection.provider}
-                    {" — "}
-                    {connection.displayName || connection.externalAccountId}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-        </div>
-      </PageCard>
+        <p className="mt-2.5 text-xs text-copy-55">
+          Unavailable products are draft, archived or removed in your store.
+        </p>
+      </div>
 
       {listError ? (
-        <PageCard>
+        <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-4 backdrop-blur-xl">
           <p className="text-sm text-red-700 dark:text-red-300">{listError}</p>
-        </PageCard>
+        </div>
       ) : null}
 
-      <PageCard>
+      <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
         {loading ? (
           <p className="text-sm text-copy-65">Loading products...</p>
         ) : !isConnected && products.length === 0 ? (
@@ -882,7 +1008,7 @@ export function BrandProductsClient() {
                               : "border-edge/10 bg-glass-5 text-copy-50"
                           }`}
                         >
-                          {product.isAvailable ? "Active" : "Inactive"}
+                          {product.isAvailable ? "Active" : "Unavailable"}
                         </span>
                       </div>
                       {links.note ? (
@@ -1033,7 +1159,44 @@ export function BrandProductsClient() {
             </Button>
           </div>
         ) : null}
-      </PageCard>
+      </div>
+
+      {displayConnection ? (
+        <Collapsible
+          open={detailsOpen}
+          onOpenChange={setDetailsOpen}
+          className="overflow-hidden rounded-2xl border border-edge/15 bg-glass-6 backdrop-blur-xl"
+        >
+          <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-3.5 text-left text-sm transition-colors hover:bg-glass-5">
+            <span className="flex items-center gap-2.5">
+              <History className="size-4 text-copy-60" />
+              <span>
+                <span className="font-medium text-ink">Sync details</span>
+                <span className="text-copy-60"> &middot; recent product updates</span>
+              </span>
+            </span>
+            <span className="flex items-center gap-1.5 text-xs text-copy-65">
+              <span>{detailsOpen ? "Hide" : "Show"}</span>
+              <ChevronDown
+                className={cn(
+                  "size-4 transition-transform duration-200",
+                  detailsOpen && "rotate-180",
+                )}
+              />
+            </span>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <div className="space-y-4 border-t border-edge/10 px-5 py-4">
+              {/* Mounted only when opened, so the history request is not made on every visit. */}
+              {detailsOpen ? <SyncRunHistory connectionId={displayConnection.connectionId} /> : null}
+              <p className="text-xs leading-5 text-copy-50">
+                Changes made in {providerLabel || "your store"}, including changing a product between Active and Draft,
+                appear in SQRATCH after the next successful product sync.
+              </p>
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      ) : null}
     </BrandPageShell>
   );
 }

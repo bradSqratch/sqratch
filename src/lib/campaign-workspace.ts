@@ -45,6 +45,9 @@ export function campaignWorkspaceLinks(campaignId: string, campaignName?: string
   };
 }
 
+/** Fired on `window` after the campaign edit form saves, so the header and readiness strip re-read. */
+export const CAMPAIGN_SAVED_EVENT = "sqratch:campaign-saved";
+
 export function campaignWorkspaceTabs(
   campaignId: string,
   campaignName?: string | null,
@@ -52,10 +55,10 @@ export function campaignWorkspaceTabs(
   const links = campaignWorkspaceLinks(campaignId, campaignName);
   const id = encodeURIComponent(campaignId);
   return [
-    { key: "overview", label: "Overview / Edit", href: links.overview, activePrefix: `${BASE}/campaigns/${id}/edit` },
+    { key: "overview", label: "Overview", href: links.overview, activePrefix: `${BASE}/campaigns/${id}/edit` },
     { key: "experiences", label: "Experiences", href: links.experiences, activePrefix: `${BASE}/campaigns/${id}/experiences` },
     { key: "products", label: "Products", href: links.products, activePrefix: `${BASE}/campaigns/${id}/products` },
-    { key: "rewards", label: "Rewards", href: links.rewards, activePrefix: `${BASE}/rewards` },
+    { key: "rewards", label: "Brand rewards", href: links.rewards, activePrefix: `${BASE}/rewards` },
     { key: "qr", label: "QR codes", href: links.qr, activePrefix: `${BASE}/qr-batches` },
     { key: "analytics", label: "Analytics", href: links.analytics, activePrefix: `${BASE}/analytics` },
   ];

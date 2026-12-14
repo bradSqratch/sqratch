@@ -142,32 +142,21 @@ export function UserHomeClient() {
             </div>
           ) : (
             <>
-              <section className="grid gap-4 lg:grid-cols-[1.3fr_0.7fr]">
+              <section>
                 <PageCard>
                   <p className="text-xs uppercase tracking-[0.28em] text-copy-45">
-                    User Home
+                    My Learning
                   </p>
                   <h1 className="mt-3 text-4xl font-bold tracking-[-0.03em] sm:text-5xl">
-                    Welcome back{me?.name ? `, ${me.name}` : ""}.
+                    Your full library{me?.name ? `, ${me.name}` : ""}.
                   </h1>
                   <p className="mt-4 max-w-3xl text-sm leading-7 text-copy-70">
-                    Your unlocked campaigns, accessible experiences, and active
-                    lessons live here.
+                    Every campaign you have unlocked and every lesson in progress.{" "}
+                    <Link href="/dashboard" className="underline underline-offset-4">
+                      Back to home
+                    </Link>
                   </p>
                 </PageCard>
-
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
-                  <PageCard>
-                    <p className="text-sm text-copy-55">Unlocked campaigns</p>
-                    <p className="mt-2 text-4xl font-semibold">{unlocks.length}</p>
-                  </PageCard>
-                  <PageCard>
-                    <p className="text-sm text-copy-55">Continue watching</p>
-                    <p className="mt-2 text-4xl font-semibold">
-                      {progress?.summary.continueWatchingCount || 0}
-                    </p>
-                  </PageCard>
-                </div>
               </section>
 
               <section className="mt-8 grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">

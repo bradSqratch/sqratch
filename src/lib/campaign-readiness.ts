@@ -83,6 +83,18 @@ function providerOrderAttributionLimitation(
   return null;
 }
 
+/**
+ * The one thing worth doing next: the first blocker, else the first warning. Optional suggestions
+ * and provider limitations are never promoted, so a ready campaign has no "next step".
+ */
+export function nextReadinessStep(readiness: CampaignReadiness): CampaignReadinessItem | null {
+  return (
+    readiness.items.find((item) => item.level === "BLOCKER") ??
+    readiness.items.find((item) => item.level === "WARNING") ??
+    null
+  );
+}
+
 export function evaluateCampaignReadiness(input: CampaignReadinessInput): CampaignReadiness {
   const links = campaignWorkspaceLinks(input.campaign.id, input.campaign.name);
   const items: CampaignReadinessItem[] = [];
@@ -142,7 +154,7 @@ export function evaluateCampaignReadiness(input: CampaignReadinessInput): Campai
       level: "OPTIONAL",
       message: "No active reward offer exists for this brand. Optional: only needed to reward points.",
       href: links.rewards,
-      linkLabel: "Manage rewards",
+      linkLabel: "Brand rewards",
     });
   }
 

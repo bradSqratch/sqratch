@@ -10,6 +10,8 @@ import {
   isCampaignWorkspaceTabActive,
 } from "@/lib/campaign-workspace";
 
+import { CAMPAIGN_SAVED_EVENT } from "@/lib/campaign-workspace";
+
 type CampaignHeaderData = { id: string; name: string; isActive: boolean };
 
 /**
@@ -23,8 +25,16 @@ export function CampaignWorkspaceHeader({ campaignId }: { campaignId: string }) 
   const pathname = usePathname();
   const brandFetch = useBrandFetch();
   const [campaign, setCampaign] = useState<CampaignHeaderData | null>(null);
+  const [savedTick, setSavedTick] = useState(0);
 
-  // Re-read on navigation so a rename saved on the edit tab shows up here.
+  // The edit form stays on its page after saving, so it announces the save instead of navigating.
+  useEffect(() => {
+    const onSaved = () => setSavedTick((tick) => tick + 1);
+    window.addEventListener(CAMPAIGN_SAVED_EVENT, onSaved);
+    return () => window.removeEventListener(CAMPAIGN_SAVED_EVENT, onSaved);
+  }, []);
+
+  // Re-read on navigation, or after a save, so a rename or activation shows up here.
   useEffect(() => {
     let cancelled = false;
     brandFetch<CampaignHeaderData>(`/api/brand/campaigns/${encodeURIComponent(campaignId)}`)
@@ -37,7 +47,7 @@ export function CampaignWorkspaceHeader({ campaignId }: { campaignId: string }) 
     return () => {
       cancelled = true;
     };
-  }, [brandFetch, campaignId, pathname]);
+  }, [brandFetch, campaignId, pathname, savedTick]);
 
   const tabs = useMemo(
     () => campaignWorkspaceTabs(campaignId, campaign?.name),
@@ -92,7 +102,7 @@ export function CampaignWorkspaceHeader({ campaignId }: { campaignId: string }) 
         })}
       </nav>
 
-      <CampaignReadinessStrip campaignId={campaignId} refreshKey={pathname} />
+      <CampaignReadinessStrip campaignId={campaignId} refreshKey={`${pathname}:${savedTick}`} />
     </div>
   );
 }

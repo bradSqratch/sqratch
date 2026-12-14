@@ -18,7 +18,8 @@ export async function GET() {
     ] = await Promise.all([
       prisma.creatorRequest.findMany({
         where: { status: "PENDING" },
-        orderBy: [{ createdAt: "desc" }],
+        // Oldest first: the request that has waited longest is decided first.
+        orderBy: [{ createdAt: "asc" }],
         select: {
           id: true,
           status: true,
@@ -39,7 +40,8 @@ export async function GET() {
       }),
       prisma.brandRequest.findMany({
         where: { status: "PENDING" },
-        orderBy: [{ createdAt: "desc" }],
+        // Oldest first: the request that has waited longest is decided first.
+        orderBy: [{ createdAt: "asc" }],
         select: {
           id: true,
           status: true,

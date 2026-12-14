@@ -2,7 +2,6 @@
 
 import { useBrandFetch } from "@/components/brand/brand-fetch";
 
-import Link from "next/link";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BrandPageShell } from "@/components/brand/page-shell";
@@ -177,7 +176,6 @@ export default function BrandCampaignProductsPage({ params }: { params: { id: st
   return <BrandPageShell
     title={data ? `${data.campaign.name} Products` : "Campaign Products"}
     description="Assign eligible, available brand catalog products to this campaign. Campaign assignment and generic Brand storefront visibility operate independently."
-    actions={<Button asChild variant="outline" className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"><Link href={`/dashboard/brand/campaigns/${campaignId}/edit`}>Back to campaign</Link></Button>}
   >
     <PageCard>
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">

@@ -350,7 +350,7 @@ export type ShopifyPublishedProductIdsResult =
   | {
       ok: false;
       status: number;
-      tokenReason?: "NOT_CONNECTED" | "NEEDS_RECONNECT";
+      tokenReason?: "NOT_CONNECTED" | "NEEDS_RECONNECT" | "TEMPORARILY_UNAVAILABLE";
       error: string;
     };
 
@@ -376,12 +376,14 @@ export async function fetchPublishedShopifyProductIds(options: {
   if (!tokenResult.ok) {
     return {
       ok: false,
-      status: 401,
+      status: tokenResult.reason === "TEMPORARILY_UNAVAILABLE" ? 503 : 401,
       tokenReason: tokenResult.reason,
       error:
         tokenResult.reason === "NEEDS_RECONNECT"
           ? "Shopify connection requires reconnection."
-          : "Shopify is not connected.",
+          : tokenResult.reason === "TEMPORARILY_UNAVAILABLE"
+            ? "Shopify is temporarily unavailable. Try again."
+            : "Shopify is not connected.",
     };
   }
 
@@ -497,12 +499,14 @@ export async function fetchNormalizedShopifyProducts(options: {
   if (!tokenResult.ok) {
     return {
       ok: false as const,
-      status: 401,
+      status: tokenResult.reason === "TEMPORARILY_UNAVAILABLE" ? 503 : 401,
       tokenReason: tokenResult.reason,
       error:
         tokenResult.reason === "NEEDS_RECONNECT"
           ? "Shopify connection requires reconnection."
-          : "Shopify is not connected.",
+          : tokenResult.reason === "TEMPORARILY_UNAVAILABLE"
+            ? "Shopify is temporarily unavailable. Try again."
+            : "Shopify is not connected.",
     };
   }
 

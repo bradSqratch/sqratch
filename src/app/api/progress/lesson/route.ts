@@ -12,7 +12,7 @@ import {
   getViewerSessionRecord,
 } from "@/lib/session";
 import { resolveValidatedPublicCampaignContext } from "@/lib/campaign-context";
-import { raiseLessonProgress } from "@/lib/lesson-progress";
+import { raiseLessonProgress, resolveLessonEventName, type LessonEventName } from "@/lib/lesson-progress";
 import { settleCourseAward, settleLessonAward } from "@/lib/learning-awards";
 
 function buildProgressWhere(
@@ -403,7 +403,7 @@ export async function POST(request: NextRequest) {
     // lesson never reverts, even when a sign-in transfer or another tab writes
     // the same row at the same time. A CHECKPOINT lesson is completed only by a
     // correct answer, so watching it never marks it (earlier completions stay).
-    const progress = await raiseLessonProgress(
+    const { completedNow, ...progress } = await raiseLessonProgress(
       prisma,
       access.viewer.userId
         ? { userId: access.viewer.userId }
@@ -471,23 +471,62 @@ export async function POST(request: NextRequest) {
           (item) => item.campaignId === resolvedCampaignId,
         ) || null;
 
-      await createAnalyticsEvent({
-        request,
-        name: normalizedEventName,
-        brandId: resolvedCampaign?.campaign.brandId || null,
-        campaignId: resolvedCampaign?.campaignId || null,
-        experienceId: lesson.course.experience.id,
-        courseId: lesson.courseId,
-        lessonId: lesson.id,
-        userId: access.viewer.userId,
-        sessionId,
-        pagePath: `/x/${lesson.course.experience.slug}/lessons/${lesson.id}`,
-        data: {
-          progressPercent,
-          lastPositionSeconds: progress.lastPositionSeconds,
-          isCompleted: progress.isCompleted,
-        },
+      const credited = lesson.participationPolicy === "LEGACY_SELF_REPORTED";
+      let alreadyRecorded = false;
+      if (normalizedEventName === "lesson_completed" && !credited) {
+        // A checkpoint lesson's video end never credits here, so its once-only rule is "this
+        // learner has no completion event for the lesson yet". Anonymous events carry only the
+        // session id, signed-in ones both.
+        const existing = await prisma.analyticsEvent.findFirst({
+          where: {
+            name: "lesson_completed",
+            lessonId: lesson.id,
+            OR: [{ sessionId }, ...(access.viewer.userId ? [{ userId: access.viewer.userId }] : [])],
+          },
+          select: { id: true },
+        });
+        alreadyRecorded = Boolean(existing);
+      }
+      const recordedName = resolveLessonEventName({
+        requested: normalizedEventName as LessonEventName,
+        credited,
+        completedNow,
+        alreadyRecorded,
       });
+
+      // The progress above is already stored; an analytics failure must not turn a saved
+      // completion into a 500 that the client then retries into a downgraded event.
+      try {
+        await createAnalyticsEvent({
+          request,
+          name: recordedName,
+          brandId: resolvedCampaign?.campaign.brandId || null,
+          campaignId: resolvedCampaign?.campaignId || null,
+          experienceId: lesson.course.experience.id,
+          courseId: lesson.courseId,
+          lessonId: lesson.id,
+          userId: access.viewer.userId,
+          sessionId,
+          pagePath: `/x/${lesson.course.experience.slug}/lessons/${lesson.id}`,
+          data: {
+            progressPercent,
+            lastPositionSeconds: progress.lastPositionSeconds,
+            isCompleted: progress.isCompleted,
+            // True only for the request that created the lesson credit; the event name alone is a
+            // video-end report, not proof of credit.
+            ...(recordedName === "lesson_completed" ? { credited: credited && completedNow } : {}),
+          },
+        });
+      } catch (analyticsError) {
+        // Ids make a lost completion event traceable and backfillable; credit and points are unaffected.
+        console.error("[progress/lesson][POST] analytics event error:", {
+          event: recordedName,
+          lessonId: lesson.id,
+          userId: access.viewer.userId,
+          sessionId,
+          error: analyticsError,
+        });
+      }
     }
 
     const response = NextResponse.json({

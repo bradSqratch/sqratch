@@ -338,7 +338,7 @@ export default function CreatorAnalyticsPage() {
         {parseReportMeta(data?.meta)
           ? describeReportScope(parseReportMeta(data?.meta)!)
           : "Experience metrics use UTC calendar days."}{" "}
-        With no dates chosen, the last 30 days are shown.
+        With no dates chosen, the last 30 days are shown. Your own activity is excluded.
       </p>
 
       {error ? (
@@ -361,17 +361,18 @@ export default function CreatorAnalyticsPage() {
       ) : (
         <>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-            <MetricCard label="Views" value={data.totals.views} />
+            <MetricCard label="View events" value={data.totals.views} description="Page views, not unique visitors." />
             <MetricCard label="Lesson starts" value={data.totals.lessonStarts} />
             <MetricCard
-              label="Lesson completions"
+              label="Completion events"
               value={data.totals.lessonCompletions}
+              description="Reported by the player; not unique learners."
             />
             <MetricCard label="Questions" value={data.totals.questions} />
             <MetricCard
               label="Lessons first completed in period"
               value={data.totals.lessonsCompletedInPeriod}
-              description="Counted from the time a lesson was first completed, which later progress saves never change. Your own activity is excluded."
+              description="Credited completions: counted from the time a lesson was first completed, which later progress saves never change."
             />
           </div>
           <div className="grid gap-4 md:grid-cols-2">
@@ -394,9 +395,9 @@ export default function CreatorAnalyticsPage() {
                 <thead className="text-copy-55">
                   <tr>
                     <th className="pb-3">Experience</th>
-                    <th className="pb-3">Views</th>
+                    <th className="pb-3">View events</th>
                     <th className="pb-3">Starts</th>
-                    <th className="pb-3">Completions</th>
+                    <th className="pb-3">Completion events</th>
                     <th className="pb-3">Questions</th>
                   </tr>
                 </thead>

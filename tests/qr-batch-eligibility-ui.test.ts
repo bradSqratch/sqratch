@@ -34,11 +34,11 @@ test("batch eligibility disables deletion and a stale conflict keeps the list vi
   } });
   function render() { position = 0; return exports.default!(); }
   render(); effects.forEach((run) => run()); await new Promise<void>((resolve) => setImmediate(resolve));
-  let tree = render(); let buttons = nodes(tree).filter((n) => n.type === "Button" && content(n) === "Delete Batch");
+  let tree = render(); let buttons = nodes(tree).filter((n) => n.type === "DropdownMenuItem" && content(n) === "Delete batch");
   assert.equal(buttons.length, 2); assert.equal(buttons[0].props.disabled, false); assert.equal(buttons[1].props.disabled, true);
   // The destructive action now goes through the shared confirmation dialog: confirming runs onConfirm.
   const confirms = nodes(tree).filter((n) => n.type === "ConfirmDestructive" && String(n.props.title).startsWith("Delete batch"));
   assert.equal(confirms.length, 2); (confirms[0].props.onConfirm as () => void)(); await new Promise<void>((resolve) => setImmediate(resolve));
   tree = render(); assert.match(content(tree), /QR codes have history/); assert.match(content(tree), /Clean/); assert.match(content(tree), /Used/);
-  buttons = nodes(tree).filter((n) => n.type === "Button" && content(n) === "Delete Batch"); assert.equal(buttons[0].props.disabled, true);
+  buttons = nodes(tree).filter((n) => n.type === "DropdownMenuItem" && content(n) === "Delete batch"); assert.equal(buttons[0].props.disabled, true);
 });

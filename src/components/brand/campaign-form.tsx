@@ -3,6 +3,7 @@
 import { useBrandFetch } from "@/components/brand/brand-fetch";
 
 import Link from "next/link";
+import { CAMPAIGN_SAVED_EVENT } from "@/lib/campaign-workspace";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
@@ -47,6 +48,11 @@ export function BrandCampaignForm({
   const [loading, setLoading] = useState(mode === "edit");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // "Changes saved." is only true until the form is edited again.
+  useEffect(() => {
+    if (notice && snapshotOf(form) !== baseline) setNotice(null);
+  }, [form, baseline, notice]);
 
   useEffect(() => {
     if (mode !== "edit" || !campaignId) {
@@ -103,6 +109,7 @@ export function BrandCampaignForm({
     event.preventDefault();
     setSaving(true);
     setError(null);
+    setNotice(null);
 
     try {
       const url =
@@ -111,7 +118,7 @@ export function BrandCampaignForm({
           : `/api/brand/campaigns/${campaignId}`;
       const method = mode === "create" ? "POST" : "PATCH";
 
-      await brandFetch<{ id: string }>(url, {
+      const saved = await brandFetch<{ id: string }>(url, {
         method,
         headers: {
           "Content-Type": "application/json",
@@ -120,11 +127,17 @@ export function BrandCampaignForm({
       });
 
       setBaseline(snapshotOf(form));
-      router.push(
-        mode === "create"
-          ? "/dashboard/brand/campaigns"
-          : "/dashboard/brand/campaigns",
-      );
+      if (mode === "create") {
+        // Open the new campaign directly: its workspace tabs and readiness strip offer the next task.
+        router.push(
+          saved?.id
+            ? `/dashboard/brand/campaigns/${saved.id}/edit`
+            : "/dashboard/brand/campaigns",
+        );
+      } else {
+        setNotice("Changes saved.");
+        window.dispatchEvent(new Event(CAMPAIGN_SAVED_EVENT));
+      }
     } catch (submitError) {
       setError(getErrorMessage(submitError, "Failed to save campaign."));
     } finally {
@@ -137,13 +150,15 @@ export function BrandCampaignForm({
       title={mode === "create" ? "Create Campaign" : "Edit Campaign"}
       description="Set the campaign identity used by public links, brand reporting, and QR batches."
       actions={
-        <Button
-          asChild
-          variant="outline"
-          className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
-        >
-          <Link href="/dashboard/brand/campaigns">Back to campaigns</Link>
-        </Button>
+        mode === "create" ? (
+          <Button
+            asChild
+            variant="outline"
+            className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+          >
+            <Link href="/dashboard/brand/campaigns">Back to campaigns</Link>
+          </Button>
+        ) : undefined
       }
     >
       <PageCard>
@@ -211,27 +226,12 @@ export function BrandCampaignForm({
               Campaign is active
             </label>
 
-            {mode === "edit" && (
-              <div className="space-y-3 rounded-xl border border-edge/10 bg-inset/20 p-4">
-                <span>
-                  <span className="block font-medium text-ink">
-                    Campaign product catalog
-                  </span>
-                  <span className="mt-1 block text-copy-55">
-                    Creators can attach only this campaign&rsquo;s active,
-                    eligible products. An empty assignment list intentionally
-                    shows no products.
-                  </span>
-                </span>
-                <Button asChild type="button" variant="outline" className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10">
-                  <Link href={`/dashboard/brand/campaigns/${campaignId}/products`}>
-                    Manage campaign products
-                  </Link>
-                </Button>
-              </div>
+            {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
+            {notice && (
+              <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">
+                {notice}
+              </p>
             )}
-
-            {error && <p className="text-sm text-red-700 dark:text-red-300">{error}</p>}
 
             <Button
               type="submit"
