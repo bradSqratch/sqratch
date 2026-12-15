@@ -259,7 +259,10 @@ test("a late response from another Experience/campaign can never render its stat
   const tree = app.render(); assert.match(text(tree), /not unlocked this campaign/); assert.doesNotMatch(text(tree), /Old campaign offer/);
   const swapped = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { experienceSlug: "a" }); swapped.render(); swapped.flush();
   swapped.setProps({ experienceSlug: "b" }); swapped.render(); swapped.flush();
-  swapped.requests[0].resolve(restricted("SIGNED_OUT")); await settle(); assert.equal(swapped.render(), null, "the old context's signed-out card is not shown while the new context loads");
+  swapped.requests[0].resolve(restricted("SIGNED_OUT")); await settle();
+  const loading = text(swapped.render());
+  assert.match(loading, /Loading Commerce7 rewards/, "the new context shows its own loading state, never a blank panel");
+  assert.doesNotMatch(loading, /Sign in to view the rewards/, "the old context's signed-out card is not shown while the new context loads");
 });
 
 test("Brand offer list: an active offer offers Disable, an inactive one offers Enable, and neither needs Edit", async () => {

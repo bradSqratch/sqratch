@@ -53,8 +53,12 @@ describe("shop page layout", () => {
     assert.match(shop, /See price in store/);
   });
 
-  test("rewards live in a disclosure that mounts them only when opened", () => {
-    assert.match(shop, /rewardsOpen \? \(/);
+  test("rewards live in a disclosure that mounts them on first open and keeps them mounted", () => {
+    // Never fetched before the visitor opens the section; once opened they stay mounted (hidden when
+    // collapsed) so toggling does not refetch or lose state.
+    assert.match(shop, /if \(open\) setRewardsVisited\(true\)/);
+    assert.match(shop, /rewardsVisited \? \(/);
+    assert.match(shop, /<CollapsibleContent forceMount>/);
   });
 
   test("click handling and pagination are untouched", () => {

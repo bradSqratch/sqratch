@@ -22,7 +22,7 @@ import { orderDateWhere, type OrderDateBasis } from "@/lib/commerce/order-date-b
 
 export const FUNNEL_CAPTION = "Stage counts for the period. These are not conversion rates.";
 
-export type FunnelStageUnit = "events" | "unlocks" | "learners" | "orders";
+export type FunnelStageUnit = "events" | "unlocks" | "learners" | "orders" | "completions";
 
 export type FunnelStageKey =
   | "entry"
@@ -111,11 +111,10 @@ export async function buildFunnelStageCounts(input: {
     const attribution = { attributedBrandId: brandId, ...(campaignId ? { entryCampaignId: campaignId } : {}) };
     const eventWhere = (name: string) => ({ name, createdAt: inRange, ...campaignScope });
 
-    const [entry, unlock, start, completion, handoff, orders, orders2] = await Promise.all([
+    const [entry, unlock, start, handoff, orders, orders2] = await Promise.all([
       db.analyticsEvent.count({ where: eventWhere("qr_scan") }),
       db.campaignUnlock.count({ where: { createdAt: inRange, ...campaignScope } }),
       db.analyticsEvent.count({ where: eventWhere("lesson_started") }),
-      db.analyticsEvent.count({ where: eventWhere("lesson_completed") }),
       db.commerceClickAttribution.count({ where: { ...attribution, createdAt: inRange } }),
       db.commerceOrder.count({ where: { brandId, AND: [orderDate, { attribution: { is: attribution } }] } }),
       db.commerceOrder.count({
@@ -137,10 +136,13 @@ export async function buildFunnelStageCounts(input: {
       {
         key: "lessonCompletion",
         label: "Lesson completion",
-        count: completion,
-        unit: "events",
-        basis: EVENT_BASIS,
-        note: EVENT_NOTE,
+        count: null,
+        unit: "completions",
+        basis: "Not recorded by campaign (UTC period)",
+        note:
+          "Not available by campaign: the campaign that was active when a lesson was first credited is not " +
+          "stored, so a verified count cannot be produced. Player video finishes are reported separately " +
+          "on the Brand Analytics page and are not completions.",
       },
       {
         key: "qualification",
@@ -236,10 +238,10 @@ export async function buildFunnelStageCounts(input: {
       key: "lessonCompletion",
       label: "Lesson completion",
       count: completion,
-      unit: "learners",
+      unit: "completions",
       basis: "LessonProgress.completedAt (UTC)",
       note:
-        `One per learner and lesson, dated by when it was first completed. ` +
+        `One per signed-in learner or guest session and lesson, dated by when it was first completed. ` +
         `${undatedCompletion} earlier completion${undatedCompletion === 1 ? " has" : "s have"} no recorded date and ${
           undatedCompletion === 1 ? "is" : "are"
         } not counted in any period.`,

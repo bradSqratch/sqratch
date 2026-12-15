@@ -72,7 +72,7 @@ export async function brandAnalyticsGetImpl(
     const [
       scanGroups,
       lessonStarts,
-      lessonCompletions,
+      videoFinishes,
       shopClicks,
       unlockGroups,
     ] = await Promise.all([
@@ -92,6 +92,8 @@ export async function brandAnalyticsGetImpl(
             by: ["campaignId"],
             where: {
               campaignId: { in: campaignIds },
+              // Same brand guard as video finishes so both engagement counts use one population.
+              brandId: context.membership.brand.id,
               name: "lesson_started",
               ...analyticsDateFilter,
             },
@@ -103,6 +105,9 @@ export async function brandAnalyticsGetImpl(
             by: ["campaignId"],
             where: {
               campaignId: { in: campaignIds },
+              // The stored campaign tag provides engagement context only.
+              // Even credited events lack durable first-credit attribution.
+              brandId: context.membership.brand.id,
               name: "lesson_completed",
               ...analyticsDateFilter,
             },
@@ -142,8 +147,8 @@ export async function brandAnalyticsGetImpl(
     const startMap = new Map(
       lessonStarts.map((row) => [row.campaignId, row._count._all]),
     );
-    const completionMap = new Map(
-      lessonCompletions.map((row) => [row.campaignId, row._count._all]),
+    const videoFinishMap = new Map(
+      videoFinishes.map((row) => [row.campaignId, row._count._all]),
     );
     const shopClickMap = new Map(
       shopClicks.map((row) => [row.entryCampaignId, row._count._all]),
@@ -159,7 +164,8 @@ export async function brandAnalyticsGetImpl(
       scans: scanMap.get(campaign.id) || 0,
       unlocks: unlockMap.get(campaign.id) || 0,
       lessonStarts: startMap.get(campaign.id) || 0,
-      lessonCompletions: completionMap.get(campaign.id) || 0,
+      lessonCompletions: null,
+      videoFinishes: videoFinishMap.get(campaign.id) ?? 0,
       shopClicks: shopClickMap.get(campaign.id) || 0,
     }));
 
@@ -173,16 +179,15 @@ export async function brandAnalyticsGetImpl(
             (total, row) => total + row.lessonStarts,
             0,
           ),
-          lessonCompletions: byCampaign.reduce(
-            (total, row) => total + row.lessonCompletions,
-            0,
-          ),
+          lessonCompletions: null,
+          videoFinishes: byCampaign.reduce((total, row) => total + row.videoFinishes, 0),
           shopClicks: byCampaign.reduce(
             (total, row) => total + row.shopClicks,
             0,
           ),
         },
         byCampaign,
+        completionAttribution: "unverified",
         meta: buildReportMeta({
           period: { start, end },
           dateBasis: "event",

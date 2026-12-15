@@ -86,7 +86,12 @@ describe("player wiring: completion is requested once and confirmed before it co
   });
   test("a completion counts as sent only from the server-confirmed save event", () => {
     const confirmations = player.match(/tracker\.confirmed\(\)/g) ?? [];
-    assert.equal(confirmations.length, 2, "on a confirmed save, and when progress already says completed");
+    assert.equal(
+      confirmations.length,
+      3,
+      "on a confirmed save, when progress already says completed, and when the server accepted the checkpoint answer",
+    );
+    assert.match(player, /onCheckpointQualified = useCallback\(\(\) => \{[\s\S]{0,120}tracker\.confirmed\(\)/);
   });
   test("a give-up lets the completion be asked for again and tells the viewer", () => {
     assert.match(player, /event\.type === "gave-up"[\s\S]{0,260}tracker\.completionFailed\(\)[\s\S]{0,120}setSaveFailure/);

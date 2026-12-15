@@ -81,7 +81,7 @@ test("experience shop rewards sit outside every product state, so an empty or fa
     "utf8",
   );
   const rewardCardIndex = source.indexOf(
-    "<ShopifyShopRewardCard experienceSlug={experienceSlug} />",
+    "<ShopifyShopRewardCard key={experienceSlug}",
   );
   const productChainStart = source.indexOf("{shopLoading || !shopSettled ? (");
   const marker = source.indexOf("{/* Points rewards are independent of products");

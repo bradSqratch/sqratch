@@ -57,6 +57,7 @@ export function LessonCheckpoint({
   claimStatus: initialClaimStatus,
   returnTo,
   viewerTag,
+  onQualified,
 }: {
   experienceSlug: string;
   lessonId: string;
@@ -67,6 +68,7 @@ export function LessonCheckpoint({
   returnTo: string;
   /** Issued with the lesson page; answers are only accepted for this viewer. */
   viewerTag: string | null;
+  onQualified: () => void;
 }) {
   const [state, setState] = useState<CheckpointState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -90,12 +92,13 @@ export function LessonCheckpoint({
         return;
       }
       setState(result);
+      if (result.qualified) onQualified();
       setSelected(null);
       if (!keepFeedback) setFeedback(null);
     } catch (error) {
       if (request.isCurrent()) setLoadError(getErrorMessage(error, "Failed to load the checkpoint."));
     }
-  }, [beginLoad, path, viewerTag]);
+  }, [beginLoad, onQualified, path, viewerTag]);
 
   useEffect(() => {
     void load();
@@ -169,7 +172,10 @@ export function LessonCheckpoint({
 
   return (
     <PageCard>
-      <h3 className="text-xl font-semibold">Checkpoint</h3>
+      <h2 className="text-xl font-semibold">Checkpoint</h2>
+      {state && !qualified && !isOwner && checkpoint ? (
+        <p className="mt-2 text-sm text-copy-70">Answer correctly to complete this lesson.</p>
+      ) : null}
       {rewardLine ? (
         <p className="mt-2 text-sm text-copy-65">
           {rewardLine}. Points are granted only after a correct answer.

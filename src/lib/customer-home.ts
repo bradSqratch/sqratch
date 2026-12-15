@@ -213,7 +213,7 @@ export async function loadCustomerHome(userId: string, db: Db = prisma, now: Dat
       ts: click.createdAt,
     })),
     ...recentEvents.map((event) => ({
-      label: event.name === "lesson_completed" ? "Completed lesson" : "Started lesson",
+      label: event.name === "lesson_completed" ? "Finished lesson video" : "Started lesson",
       detail: event.experience?.title || undefined,
       at: stamp(event.createdAt),
       href: event.experience?.slug && event.lessonId ? lessonHref(event.experience.slug, event.lessonId) : undefined,

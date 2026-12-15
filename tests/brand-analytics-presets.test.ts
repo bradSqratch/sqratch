@@ -89,9 +89,11 @@ describe("analytics page structure", () => {
   const page = readFileSync("src/app/(withSidebar)/dashboard/brand/analytics/page.tsx", "utf8");
 
   test("completions are named as events, not people", () => {
-    assert.ok(!/Lesson completions/.test(page));
-    assert.match(page, /Completion events/);
-    assert.match(page, /not unique learners/);
+    // Video ends are never labelled "completions": a checkpoint lesson only completes after the correct answer.
+    assert.ok(!/label="Lesson completions"/.test(page));
+    assert.ok(!/Completion events/.test(page));
+    assert.match(page, /label="Recorded video finishes"/);
+    assert.match(page, /label="Campaign-attributed lesson completions"/);
   });
 
   test("the overview engagement request never carries a campaign and each report has its own Retry", () => {
@@ -129,9 +131,9 @@ describe("defensible numbers (section 10)", () => {
   test("creator labels separate events from people and scopes", () => {
     const creator = readFileSync("src/app/(withSidebar)/dashboard/creator/analytics/page.tsx", "utf8");
     assert.match(creator, /label="View events"/);
-    assert.match(creator, /label="Completion events"/);
+    assert.match(creator, /label="Earned lesson completions"/);
+    assert.match(creator, /label="Video finishes"/);
     assert.match(creator, /Your own activity is excluded\./);
-    assert.match(creator, /Lessons first completed in period/);
     const home = readFileSync("src/app/(withSidebar)/dashboard/page.tsx", "utf8");
     assert.match(home, /title="All-time views"/);
   });

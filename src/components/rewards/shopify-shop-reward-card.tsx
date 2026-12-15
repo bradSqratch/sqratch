@@ -77,8 +77,10 @@ function getIdempotencyKey() {
 
 export function ShopifyShopRewardCard({
   experienceSlug,
+  onResolved,
 }: {
   experienceSlug: string;
+  onResolved?: (count: number, hadError: boolean) => void;
 }) {
   const [offers, setOffers] = useState<ShopifyRewardOffer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -135,6 +137,12 @@ export function ShopifyShopRewardCard({
       sequence.current++;
     };
   }, [loadRewards]);
+
+  const onResolvedRef = useRef(onResolved);
+  onResolvedRef.current = onResolved;
+  useEffect(() => {
+    if (!loading) onResolvedRef.current?.(hidden ? 1 : offers.length, Boolean(loadError));
+  }, [loading, hidden, offers.length, loadError]);
 
   async function copyCode(code: string) {
     await navigator.clipboard.writeText(code);
@@ -200,9 +208,8 @@ export function ShopifyShopRewardCard({
   // Signed-out visitors (unauthorized) and shops with no offers render nothing,
   // exactly as before. A failed load is different from "no rewards": say so and
   // offer a retry rather than showing an empty area.
-  if (hidden || (loading && offers.length === 0)) {
-    return null;
-  }
+  if (loading && offers.length === 0) return <p role="status" aria-busy="true" className="text-sm text-copy-65">Loading Shopify rewards…</p>;
+  if (hidden) return null;
 
   if (loadError && offers.length === 0) {
     return (

@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { creatorExperienceKey, selectCreatorExperience } from "@/lib/creator-experience-selection";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CreatorPageShell } from "@/components/creator/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard } from "@/components/experience/experience-shell";
@@ -21,11 +24,20 @@ type ExperienceListItem = {
 };
 
 export default function CreatorPostsIndexPage() {
+  const router = useRouter();
+  const { data: session, status: sessionStatus } = useSession();
+  const userId = session?.user?.id;
+  const loadVersion = useRef(0);
+  const [pickerReady, setPickerReady] = useState(false);
+  const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
   const [experiences, setExperiences] = useState<ExperienceListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!userId) return;
+    const version = ++loadVersion.current;
+    setPickerReady(false);
     setLoading(true);
     setError(null);
 
@@ -33,17 +45,35 @@ export default function CreatorPostsIndexPage() {
       const data = await fetchJson<ExperienceListItem[]>(
         "/api/creator/experiences",
       );
+      if (version !== loadVersion.current) return;
       setExperiences(data);
+      setLoadedUserId(userId);
     } catch (loadError) {
-      setError(getErrorMessage(loadError, "Failed to load creator posts."));
+      if (version === loadVersion.current) setError(getErrorMessage(loadError, "Failed to load creator posts."));
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     void load();
+    return () => { loadVersion.current += 1; };
   }, [load]);
+
+  useEffect(() => {
+    if (loading || sessionStatus === "loading" || loadedUserId !== userId) return;
+    const showPicker = new URLSearchParams(window.location.search).get("choose") === "1";
+    let remembered: string | null = null;
+    try { if (userId) remembered = localStorage.getItem(creatorExperienceKey(userId)); } catch {}
+    const selected = selectCreatorExperience(experiences.map((item) => item.id), remembered, showPicker);
+    if (selected) {
+      router.replace(`/dashboard/creator/experiences/${selected}/posts`);
+      return;
+    }
+    setPickerReady(true);
+  }, [experiences, loadedUserId, loading, router, sessionStatus, userId]);
+
+  if ((!pickerReady || loadedUserId !== userId) && !error) return <p className="p-6" role="status">Loading experiences…</p>;
 
   return (
     <CreatorPageShell
@@ -70,6 +100,9 @@ export default function CreatorPostsIndexPage() {
           <p className="text-sm text-copy-65">
             You need to create an experience first before publishing posts.
           </p>
+          <Button asChild className="mt-4 rounded-full">
+            <Link href="/dashboard/creator/experiences/new">Create an experience</Link>
+          </Button>
         </PageCard>
       ) : (
         <div className="grid gap-5 xl:grid-cols-2">
@@ -106,7 +139,12 @@ export default function CreatorPostsIndexPage() {
                   asChild
                   className="rounded-full border border-edge bg-primary text-primary-foreground"
                 >
-                  <Link href={`/dashboard/creator/experiences/${experience.id}/posts`}>
+                  <Link href={`/dashboard/creator/experiences/${experience.id}/posts`}
+                    onClick={() => {
+                      try {
+                        if (userId) localStorage.setItem(creatorExperienceKey(userId), experience.id);
+                      } catch {}
+                    }}>
                     Manage posts
                   </Link>
                 </Button>

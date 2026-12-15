@@ -80,8 +80,9 @@ export async function creatorAnalyticsGetImpl(
     const [
       experienceViews,
       lessonStarts,
-      lessonCompletions,
+      videoFinishes,
       questionCounts,
+      lessons,
       completedInPeriod,
       currentlyCompleted,
       completionDateUnavailable,
@@ -131,11 +132,18 @@ export async function creatorAnalyticsGetImpl(
             },
           })
         : [],
-      // Completion is counted from `completedAt`, written once. Rows completed
-      // before it existed have no recorded time and are reported separately.
+      experienceIds.length
+        ? prisma.lesson.findMany({
+            where: { course: { experienceId: { in: experienceIds } } },
+            select: { id: true, course: { select: { experienceId: true } } },
+          })
+        : [],
+      // Aggregate at the lesson grain in PostgreSQL. The reporting period uses
+      // first credit, independent of whether any player event was delivered.
       ...(["inPeriod", "current", "unrecorded"] as const).map((kind) =>
         experienceIds.length
-          ? prisma.lessonProgress.count({
+          ? prisma.lessonProgress.groupBy({
+              by: ["lessonId"],
               where: {
                 isCompleted: true,
                 lesson: { course: { experienceId: { in: experienceIds } } },
@@ -143,8 +151,9 @@ export async function creatorAnalyticsGetImpl(
                 ...(kind === "inPeriod" ? { completedAt: { gte: start, lte: end } } : {}),
                 ...(kind === "unrecorded" ? { completedAt: null } : {}),
               },
+              _count: { _all: true },
             })
-          : 0,
+          : [],
       ),
     ]);
 
@@ -154,9 +163,23 @@ export async function creatorAnalyticsGetImpl(
     const lessonStartMap = new Map(
       lessonStarts.map((row) => [row.experienceId, row._count._all]),
     );
-    const lessonCompletionMap = new Map(
-      lessonCompletions.map((row) => [row.experienceId, row._count._all]),
+    const videoFinishMap = new Map(
+      videoFinishes.map((row) => [row.experienceId, row._count._all]),
     );
+    const experienceByLesson = new Map(
+      lessons.map((lesson) => [lesson.id, lesson.course.experienceId]),
+    );
+    const byLessonExperience = (groups: typeof completedInPeriod) => {
+      const counts = new Map<string, number>();
+      for (const group of groups) {
+        const id = experienceByLesson.get(group.lessonId);
+        if (id) counts.set(id, (counts.get(id) ?? 0) + group._count._all);
+      }
+      return counts;
+    };
+    const completedInPeriodMap = byLessonExperience(completedInPeriod);
+    const currentlyCompletedMap = byLessonExperience(currentlyCompleted);
+    const completionDateUnavailableMap = byLessonExperience(completionDateUnavailable);
     const questionMap = new Map(
       questionCounts.map((row) => [row.experienceId, row._count._all]),
     );
@@ -167,9 +190,16 @@ export async function creatorAnalyticsGetImpl(
       slug: experience.slug,
       views: viewMap.get(experience.id) || 0,
       lessonStarts: lessonStartMap.get(experience.id) || 0,
-      lessonCompletions: lessonCompletionMap.get(experience.id) || 0,
+      lessonCompletions: completedInPeriodMap.get(experience.id) ?? 0,
+      lessonsCurrentlyComplete: currentlyCompletedMap.get(experience.id) ?? 0,
+      completionDateNotRecorded: completionDateUnavailableMap.get(experience.id) ?? 0,
+      videoFinishes: videoFinishMap.get(experience.id) ?? 0,
       questions: questionMap.get(experience.id) || 0,
     }));
+
+    const sum = (field: "lessonCompletions" | "lessonsCurrentlyComplete" | "completionDateNotRecorded" | "videoFinishes") =>
+      byExperience.reduce((total, row) => total + row[field], 0);
+    const earnedInPeriod = sum("lessonCompletions");
 
     return NextResponse.json({
       data: {
@@ -196,16 +226,14 @@ export async function creatorAnalyticsGetImpl(
             (total, row) => total + row.lessonStarts,
             0,
           ),
-          lessonCompletions: byExperience.reduce(
-            (total, row) => total + row.lessonCompletions,
-            0,
-          ),
+          lessonCompletions: earnedInPeriod,
+          videoFinishes: sum("videoFinishes"),
           questions: byExperience.reduce((total, row) => total + row.questions, 0),
           // Distinct measures: first completed in the period (from the immutable
           // completedAt), complete right now, and complete with no recorded date.
-          lessonsCompletedInPeriod: completedInPeriod,
-          lessonsCurrentlyComplete: currentlyCompleted,
-          completionDateNotRecorded: completionDateUnavailable,
+          lessonsCompletedInPeriod: earnedInPeriod,
+          lessonsCurrentlyComplete: sum("lessonsCurrentlyComplete"),
+          completionDateNotRecorded: sum("completionDateNotRecorded"),
         },
         byExperience,
       },

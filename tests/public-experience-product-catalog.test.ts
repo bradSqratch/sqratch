@@ -551,8 +551,10 @@ test("Experience Shop renders the optional curated description", () => {
   assert.match(contractSource, /description\?: string \| null/);
   assert.match(source, /type ShopResponse = PublicShopResponse;/);
   // The rendering half is unchanged and still asserted here.
-  assert.match(source, /product\.description &&/);
-  assert.match(source, /\{product\.description\}/);
+  // The description box is always rendered (three lines reserved) so cards stay the same height whether
+  // or not a description exists; a missing one renders as an empty reserved block.
+  assert.match(source, /\{product\.description \|\| ""\}/);
+  assert.match(source, /line-clamp-3/);
 });
 
 test("commerce clicks use the canonical server redirect only", () => {

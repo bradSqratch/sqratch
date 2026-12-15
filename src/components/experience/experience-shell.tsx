@@ -31,6 +31,7 @@ type ExperienceShellProps = {
   children: ReactNode;
   actions?: ReactNode;
   hero?: ReactNode;
+  compactLesson?: boolean;
 };
 
 const experienceTabs: Array<{
@@ -51,9 +52,10 @@ export function ExperienceShell({
   children,
   actions,
   hero,
+  compactLesson,
 }: ExperienceShellProps) {
   return (
-    <div className="relative min-h-screen overflow-hidden bg-page text-ink">
+    <div className={cn("relative min-h-screen bg-page text-ink", !compactLesson && "overflow-hidden")}>
       <div className="pointer-events-none absolute inset-0">
         <div className="absolute inset-0 bg-[radial-gradient(1100px_600px_at_50%_10%,rgba(var(--glow-primary-rgb),0.30),rgba(var(--scene-rgb),0)_70%)]" />
         <div className="absolute inset-0 bg-[radial-gradient(900px_520px_at_50%_55%,rgba(var(--glow-primary-rgb),0.13),rgba(var(--scene-rgb),0)_65%)]" />
@@ -67,8 +69,10 @@ export function ExperienceShell({
 
         <main
           className={cn(
-            "mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pb-40 sm:pb-40 lg:pb-44",
-            hero ? "pt-[44px] sm:pt-[52px]" : "pt-28 sm:pt-32",
+            "mx-auto flex w-full max-w-6xl flex-1 flex-col",
+            compactLesson
+              ? "px-3 pb-8 pt-[calc(env(safe-area-inset-top)+4rem)] sm:px-6"
+              : cn("px-6 pb-40 sm:pb-40 lg:pb-44", hero ? "pt-[44px] sm:pt-[52px]" : "pt-28 sm:pt-32"),
           )}
         >
           {experience.isOwnerPreview && (
@@ -76,7 +80,7 @@ export function ExperienceShell({
               Preview: not published
             </div>
           )}
-          {hero ? (
+          {compactLesson ? null : hero ? (
             <section>{hero}</section>
           ) : (
             <section className="grid gap-6 lg:grid-cols-[1.25fr_0.75fr]">
@@ -165,16 +169,17 @@ export function ExperienceShell({
           )}
 
           <TransferPendingNotice className="mt-6" />
-          <div className="mt-8">{children}</div>
+          <div className={compactLesson ? undefined : "mt-8"}>{children}</div>
         </main>
 
-        <div className="pb-36 text-center text-copy-55 sm:pb-36 lg:pb-40">
+        <div className={cn("text-center text-copy-55", compactLesson ? "pb-24 [@media(max-height:680px)]:pb-4" : "pb-36 sm:pb-36 lg:pb-40")}>
           © {new Date().getFullYear()} SQRATCH. All rights reserved.
         </div>
 
         <StickyExperienceTabsNav
           activeTab={activeTab}
           experienceSlug={experience.slug}
+          compact={compactLesson}
         />
       </div>
     </div>
@@ -184,12 +189,14 @@ export function ExperienceShell({
 function StickyExperienceTabsNav({
   activeTab,
   experienceSlug,
+  compact,
 }: {
   activeTab: ExperienceTab;
   experienceSlug: string;
+  compact?: boolean;
 }) {
   return (
-    <div className="fixed inset-x-0 bottom-0 z-30 px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3 sm:px-6 lg:px-8">
+    <div className={cn("fixed inset-x-0 bottom-0 z-30 px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3 sm:px-6 lg:px-8", compact && "pb-[calc(env(safe-area-inset-bottom)+0.375rem)] pt-1 [@media(max-height:680px)]:relative")}>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-[linear-gradient(180deg,rgba(var(--scene-rgb),0),rgba(var(--scene-rgb),0.96))]" />
       <div className="relative mx-auto max-w-xl rounded-[28px] border border-edge/12 bg-[linear-gradient(180deg,rgba(var(--dock-rgb),0.96),rgba(var(--dock-rgb),0.98))] p-2 shadow-[0_-18px_70px_rgba(var(--scene-rgb),0.55)] backdrop-blur-2xl sm:max-w-2xl lg:max-w-3xl">
         <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
@@ -201,7 +208,8 @@ function StickyExperienceTabsNav({
                 key={tabKey}
                 href={experienceTabHref(tabKey, experienceSlug)}
                 className={cn(
-                  "flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-[20px] px-2 text-center text-[11px] font-semibold tracking-[0.04em] transition sm:min-h-[82px] sm:gap-2 sm:text-[12px]",
+                  "flex flex-col items-center justify-center rounded-[20px] text-center text-[11px] font-semibold tracking-[0.04em] transition sm:text-[12px]",
+                  compact ? "min-h-12 gap-0.5 px-1" : "min-h-[72px] gap-1.5 px-2 sm:min-h-[82px] sm:gap-2",
                   isActive
                     ? "bg-glass-12 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                     : "text-copy-52 hover:bg-glass-6 hover:text-copy-78",

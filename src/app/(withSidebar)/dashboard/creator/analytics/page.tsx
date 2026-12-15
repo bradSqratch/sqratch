@@ -55,6 +55,7 @@ type AnalyticsResponse = {
     views: number;
     lessonStarts: number;
     lessonCompletions: number;
+    videoFinishes?: number;
     questions: number;
     lessonsCompletedInPeriod: number;
     lessonsCurrentlyComplete: number;
@@ -67,6 +68,7 @@ type AnalyticsResponse = {
     views: number;
     lessonStarts: number;
     lessonCompletions: number;
+    videoFinishes?: number;
     questions: number;
   }>;
 };
@@ -123,6 +125,10 @@ export default function CreatorAnalyticsPage() {
   const filters = useMemo(() => ({ experienceId, dateFrom, dateTo }), [experienceId, dateFrom, dateTo]);
   const setFilters = (update: (current: typeof filters) => typeof filters) => setUrlFilters(update(filters));
   const [data, setData] = useState<AnalyticsResponse | null>(null);
+  // Disclosure state lives here, not in the sections: a refresh, an error and Retry can unmount a
+  // section, and a reader's open/closed choices must survive that.
+  const [experienceTableOpen, setExperienceTableOpen] = useState(false);
+  const [clickDetailsOpen, setClickDetailsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Selector options are kept apart from any one response: they list every
   // owned experience, survive a failed reload, and are never narrowed by the
@@ -390,36 +396,26 @@ export default function CreatorAnalyticsPage() {
         </PageCard>
       ) : (
         <>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <MetricCard label="View events" value={data.totals.views} description="Page views, not unique visitors." />
             <MetricCard label="Lesson starts" value={data.totals.lessonStarts} />
-            <MetricCard
-              label="Completion events"
-              value={data.totals.lessonCompletions}
-              description="Reported by the player; not unique learners."
-            />
+            <MetricCard label="Earned lesson completions" value={data.totals.lessonsCompletedInPeriod}
+              description="First credited completions in the selected period." />
+            <MetricCard label="Video finishes" value={data.totals.videoFinishes ?? "—"}
+              description="Player-reported finishes, including videos with unanswered checkpoints." />
             <MetricCard label="Questions" value={data.totals.questions} />
-            <MetricCard
-              label="Lessons first completed in period"
-              value={data.totals.lessonsCompletedInPeriod}
-              description="Credited completions: counted from the time a lesson was first completed, which later progress saves never change."
-            />
+            <MetricCard label="Lessons currently complete" value={data.totals.lessonsCurrentlyComplete}
+              description="Complete now, regardless of date." />
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
-            <MetricCard
-              label="Lessons currently complete"
-              value={data.totals.lessonsCurrentlyComplete}
-              description="Complete right now, whenever they were completed. Not limited to the period."
-            />
-            <MetricCard
-              label="Completed, date not recorded"
-              value={data.totals.completionDateNotRecorded}
-              description="Completed before first-completion times were recorded. They count as currently complete but cannot be placed in a period."
-            />
-          </div>
+          {data.totals.completionDateNotRecorded > 0 && (
+            <p className="text-sm text-copy-65">
+              {data.totals.completionDateNotRecorded} completed {data.totals.completionDateNotRecorded === 1 ? "lesson has" : "lessons have"} no recorded completion date and are excluded from dated totals.
+            </p>
+          )}
 
           <PageCard>
-            <h2 className="text-xl font-semibold">By experience</h2>
+            <details open={experienceTableOpen} onToggle={(event) => setExperienceTableOpen(event.currentTarget.open)}>
+            <summary className="cursor-pointer rounded-lg text-xl font-semibold focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">By experience</summary>
             <div className="mt-5 overflow-x-auto">
               <table className="w-full min-w-[720px] text-left text-sm">
                 <thead className="text-copy-55">
@@ -427,7 +423,8 @@ export default function CreatorAnalyticsPage() {
                     <th className="pb-3">Experience</th>
                     <th className="pb-3">View events</th>
                     <th className="pb-3">Starts</th>
-                    <th className="pb-3">Completion events</th>
+                    <th className="pb-3">Earned completions</th>
+                    <th className="pb-3">Video finishes</th>
                     <th className="pb-3">Questions</th>
                   </tr>
                 </thead>
@@ -443,12 +440,14 @@ export default function CreatorAnalyticsPage() {
                       <td className="py-3">{row.views}</td>
                       <td className="py-3">{row.lessonStarts}</td>
                       <td className="py-3">{row.lessonCompletions}</td>
+                      <td className="py-3">{row.videoFinishes ?? "—"}</td>
                       <td className="py-3">{row.questions}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            </details>
           </PageCard>
         </>
       )}
@@ -463,6 +462,8 @@ export default function CreatorAnalyticsPage() {
         error={commerceError}
         isLoading={commerceLoading}
         onRetry={() => void loadCommerce()}
+        detailsOpen={clickDetailsOpen}
+        onDetailsOpenChange={setClickDetailsOpen}
       />
 
       <ConversionAnalyticsSection
@@ -489,11 +490,15 @@ function CommerceClickSection({
   error,
   isLoading,
   onRetry,
+  detailsOpen,
+  onDetailsOpenChange,
 }: {
   data: CommerceAnalyticsResponse | null;
   error: string | null;
   isLoading: boolean;
   onRetry: () => void;
+  detailsOpen: boolean;
+  onDetailsOpenChange: (open: boolean) => void;
 }) {
   if (error) {
     return (
@@ -618,6 +623,11 @@ function CommerceClickSection({
         )}
       </PageCard>
 
+      <details open={detailsOpen} onToggle={(event) => onDetailsOpenChange(event.currentTarget.open)} className="rounded-2xl border border-edge/10 p-4">
+        <summary className="cursor-pointer rounded-lg font-semibold focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+          Click breakdowns and top content
+        </summary>
+        <div className="mt-4 space-y-4">
       <div className="grid gap-4 lg:grid-cols-2">
         <PageCard>
           <h2 className="text-xl font-semibold">Clicks by surface</h2>
@@ -680,6 +690,9 @@ function CommerceClickSection({
           }))}
         />
       )}
+
+        </div>
+      </details>
 
       <PageCard>
         <p className="text-xs text-copy-45">{data.note}</p>
@@ -1190,7 +1203,7 @@ function MetricCard({
   description,
 }: {
   label: string;
-  value: number;
+  value: number | string;
   /** One line stating exactly what is counted, shown under the number. */
   description?: string;
   /**

@@ -1,11 +1,12 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getExperienceAccessContext } from "@/lib/experience-access";
-import { getAuthorizedLessonVideoUrl } from "@/lib/lesson-video-playback";
+import { getAuthorizedLessonVideoUrl, resolveLessonVideoStorageReference } from "@/lib/lesson-video-playback";
 import { mintCampaignReturnToken } from "@/lib/public-experience-entry";
 import { getLearnerLessonState } from "@/lib/learning-awards";
 import prisma from "@/lib/prisma";
 import { attachSessionCookie, ensureViewerSession } from "@/lib/session";
-import { viewerTagFor } from "@/lib/viewer-binding";
+import { lessonResumeNamespace, viewerTagFor } from "@/lib/viewer-binding";
 import { resolveBindingViewer } from "@/lib/viewer-binding-request";
 
 const PRIVATE_NO_STORE_HEADERS = {
@@ -91,6 +92,14 @@ export async function GET(
       courseId: lesson.course.id,
       experienceSlug: access.experience.slug,
     });
+    const media = canAccess
+      ? lesson.videoSource === "YOUTUBE"
+        ? lesson.youtubeUrl
+        : videoAssetUrl && resolveLessonVideoStorageReference({
+            lesson, courseId: lesson.course.id, experienceSlug: access.experience.slug,
+          })
+      : null;
+    const namespace = media && lessonResumeNamespace(viewerIdentity, lesson.id);
     // The viewer's own claim state only; checkpoint questions and answers come from the checkpoint route.
     const claimStatus = access.viewer.userId
       ? (await getLearnerLessonState({ userId: access.viewer.userId, lessonId: lesson.id })).claimStatus
@@ -109,6 +118,10 @@ export async function GET(
       {
         data: {
           viewerTag: viewerTagFor(viewerIdentity),
+          deviceResume: namespace ? {
+            namespace,
+            media: createHash("sha256").update(JSON.stringify([lesson.videoSource, media])).digest("base64url"),
+          } : null,
           experience: {
             id: access.experience.id,
             slug: access.experience.slug,
@@ -144,6 +157,8 @@ export async function GET(
             id: lesson.course.id,
             title: lesson.course.title,
             access: lesson.course.access,
+            // The outline is course content: gated viewers get none (matches the course route).
+            lessons: canAccess ? lesson.course.lessons : [],
           },
           lesson: {
             id: lesson.id,

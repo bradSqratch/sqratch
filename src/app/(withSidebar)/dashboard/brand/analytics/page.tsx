@@ -146,7 +146,8 @@ type AnalyticsResponse = {
     scans: number;
     unlocks: number;
     lessonStarts: number;
-    lessonCompletions: number;
+    lessonCompletions: number | null;
+    videoFinishes: number;
     shopClicks: number;
   };
   byCampaign: Array<{
@@ -156,7 +157,8 @@ type AnalyticsResponse = {
     scans: number;
     unlocks: number;
     lessonStarts: number;
-    lessonCompletions: number;
+    lessonCompletions: number | null;
+    videoFinishes: number;
     shopClicks: number;
   }>;
 };
@@ -416,9 +418,9 @@ export default function BrandAnalyticsPage() {
             value={overview ? overview.totals.scans : overviewError ? "—" : "…"}
           />
           <MetricCard
-            label="Completion events"
-            value={overview ? overview.totals.lessonCompletions : overviewError ? "—" : "…"}
-            hint="Completion events reported by the player; not unique learners."
+            label="Recorded video finishes"
+            value={overview ? overview.totals.videoFinishes : overviewError ? "—" : "…"}
+            hint="Player events tagged to your campaigns."
           />
           <MetricCard
             label="Product clicks"
@@ -508,19 +510,24 @@ export default function BrandAnalyticsPage() {
         </div>
       ) : data ? (
         <>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
             <MetricCard label="Scans" value={data.totals.scans} />
             <MetricCard label="Unlocks" value={data.totals.unlocks} />
             <MetricCard label="Lesson starts" value={data.totals.lessonStarts} />
             <MetricCard
-              label="Completion events"
-              value={data.totals.lessonCompletions}
-              hint="Completion events reported by the player; not unique learners."
+              label="Recorded video finishes"
+              value={data.totals.videoFinishes}
+              hint="Player-reported video ends. Not lesson completions: a lesson with a checkpoint is only complete after the correct answer."
+            />
+            <MetricCard
+              label="Campaign-attributed lesson completions"
+              value={data.totals.lessonCompletions ?? "—"}
+              hint="Unavailable. Historical records cannot verify which campaign was tied to first lesson credit."
             />
             <MetricCard label="Shop clicks" value={data.totals.shopClicks} />
           </div>
 
-          {Object.values(data.totals).every((value) => value === 0) ? (
+          {Object.values(data.totals).every((value) => value === 0 || value === null) ? (
             <div className="rounded-2xl border border-edge/15 bg-glass-6 px-5 py-3.5 backdrop-blur-xl">
               <p className="text-sm text-copy-65">No engagement was recorded in this date range.</p>
             </div>
@@ -535,7 +542,8 @@ export default function BrandAnalyticsPage() {
                     <th className="pb-3">Scans</th>
                     <th className="pb-3">Unlocks</th>
                     <th className="pb-3">Starts</th>
-                    <th className="pb-3">Completion events</th>
+                    <th className="pb-3">Video finishes</th>
+                    <th className="pb-3">Attributed completions</th>
                     <th className="pb-3">Shop clicks</th>
                   </tr>
                 </thead>
@@ -559,7 +567,8 @@ export default function BrandAnalyticsPage() {
                       <td className="py-3">{row.scans}</td>
                       <td className="py-3">{row.unlocks}</td>
                       <td className="py-3">{row.lessonStarts}</td>
-                      <td className="py-3">{row.lessonCompletions}</td>
+                      <td className="py-3">{row.videoFinishes}</td>
+                      <td className="py-3">{row.lessonCompletions ?? <span aria-label="Attribution unavailable">—</span>}</td>
                       <td className="py-3">{row.shopClicks}</td>
                     </tr>
                   ))}

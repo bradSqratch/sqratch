@@ -42,18 +42,19 @@ test("client-utils.ts no longer exports the reward formatters (single source of 
   assert.match(source, /^\s*["']use client["'];?/m);
 });
 
-test("the Points Activity Server Component imports formatters from the server-safe module, never from client-utils", () => {
-  const source = readSource(
-    "src/app/(withSidebar)/dashboard/points/page.tsx",
-  );
+test("the Points page stays a Server Component and its activity list takes formatters from the server-safe module, never from client-utils", () => {
+  const page = readSource("src/app/(withSidebar)/dashboard/points/page.tsx");
+  const activity = readSource("src/app/(withSidebar)/dashboard/points/PointsActivity.tsx");
 
-  assert.doesNotMatch(source, /^\s*["']use client["'];?/m);
+  assert.doesNotMatch(page, /^\s*["']use client["'];?/m);
+  assert.doesNotMatch(page, /formatReward(Money|Percentage)[\s\S]*?from\s*"@\/components\/experience\/client-utils"/);
+  // Pagination made the list a Client Component; the formatters it calls still come from the shared module.
   assert.match(
-    source,
+    activity,
     /formatRewardMoney,?\s*\n?\s*formatRewardPercentage,?\s*\n?\s*}\s*from\s*"@\/lib\/reward-formatting"/,
   );
   assert.doesNotMatch(
-    source,
+    activity,
     /formatRewardMoney[\s\S]*?from\s*"@\/components\/experience\/client-utils"/,
   );
 });

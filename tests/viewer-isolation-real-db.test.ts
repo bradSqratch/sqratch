@@ -225,6 +225,81 @@ describe("viewer isolation: a queued lesson save is never credited to a differen
     await nothing(w, { userId: owner === a.id ? b.id : a.id }, "other sign-in");
   });
 
+  for (const first of ["guest save", "transfer"] as const) {
+    test(`guest save overlaps sign-in with ${first} first in the session lock queue`, async () => {
+      const w = await world();
+      const a = await w.newUser("a");
+      const b = await w.newUser("b");
+      const sessionId = await w.anonSession();
+      const guest = await openLesson(w, { sessionId });
+      assert.equal(guest.sessionId, sessionId);
+      const partial = await save(w, { sessionId }, guest.tag, {
+        completed: false, eventName: "lesson_progress", seconds: 40,
+      });
+      assert.equal(partial.status, 200);
+      const { transferAnonymousState } = await import("../src/lib/anonymous-transfer");
+      const claim = () => transferAnonymousState({ userId: a.id, sessionId });
+      const finish = () => save(w, { sessionId }, guest.tag);
+      let saving!: ReturnType<typeof finish>;
+      let claiming!: ReturnType<typeof claim>;
+      const saveFirst = first === "guest save";
+      try {
+        // Hold the row until PostgreSQL confirms the first update is waiting on
+        // us and the second on the first. Both callers have now seen a guest.
+        await w.prisma.$transaction(async (tx) => {
+          const [gate] = await tx.$queryRaw<{ pid: number }[]>`
+            SELECT pg_backend_pid() AS pid FROM "UserSession" WHERE id = ${sessionId} FOR UPDATE`;
+          async function waiterBehind(pid: number) {
+            const deadline = Date.now() + 3000;
+            do {
+              const [waiter] = await tx.$queryRaw<{ pid: number }[]>`
+                SELECT pid FROM pg_locks WHERE NOT granted AND ${pid}::int = ANY(pg_blocking_pids(pid))`;
+              if (waiter) return waiter.pid;
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            } while (Date.now() < deadline);
+            assert.fail(`No blocked update behind PID ${pid} for ${first} first`);
+          }
+          if (saveFirst) saving = finish();
+          else claiming = claim();
+          const firstPid = await waiterBehind(gate.pid);
+          if (saveFirst) claiming = claim();
+          else saving = finish();
+          await waiterBehind(firstPid);
+        });
+      } finally {
+        await Promise.allSettled([saving, claiming]);
+      }
+      const [saved, moved] = await Promise.all([saving, claiming]);
+      assert.equal(saved.status, saveFirst ? 200 : 409);
+      assert.equal(saved.setCookie, null);
+      assert.equal(moved.mergedLessons, 1);
+      const initial = await rows(w, { userId: a.id });
+      assert.equal(initial.progress.length, 1);
+      assert.equal(initial.progress[0].lastPositionSeconds, saveFirst ? 96 : 40);
+      assert.equal(initial.progress[0].isCompleted, saveFirst);
+      assert.equal(initial.ledger!.spendable, saveFirst ? 15 : 0);
+      assert.equal((await save(w, { sessionId }, guest.tag)).status, 409);
+      assert.equal((await rows(w, { sessionId })).progress.length, 0);
+      assert.equal((await transferAnonymousState({ userId: b.id, sessionId })).mergedLessons, 0);
+      assert.equal((await w.prisma.userSession.findUniqueOrThrow({ where: { id: sessionId } })).userId, a.id);
+      await nothing(w, { userId: b.id }, "later member");
+
+      // A can resume with a fresh member tag. Retries cannot pay twice.
+      const viewer = { userId: a.id, sessionId };
+      const member = await openLesson(w, viewer);
+      assert.equal((await save(w, viewer, member.tag)).status, 200);
+      assert.equal((await claim()).mergedLessons, 0);
+      const recovered = await rows(w, viewer);
+      assert.equal(recovered.progress.length, 1);
+      assert.equal(recovered.progress[0].isCompleted, true);
+      assert.equal(recovered.ledger!.rows.length, 2);
+      assert.equal(recovered.ledger!.spendable, 15);
+      await w.prisma.userSession.delete({ where: { id: sessionId } });
+      assert.equal((await save(w, { sessionId }, guest.tag)).status, 409);
+      assert.equal(await w.prisma.userSession.count({ where: { id: sessionId } }), 0);
+    });
+  }
+
   test("the same member after a valid session renewal is accepted and credited once", async () => {
     const w = await world();
     const a = await w.newUser("a");

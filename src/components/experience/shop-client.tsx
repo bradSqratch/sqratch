@@ -19,6 +19,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { shouldShowEmptyRewards, type RewardSourceState } from "@/lib/rewards-empty-state";
 import { groupShopProducts } from "@/lib/commerce/shop-grouping";
 import {
   isSafeClickPathSegment,
@@ -36,6 +37,47 @@ import {
 type ShopResponse = PublicShopResponse;
 type ShopProduct = ShopResponse["products"][number];
 
+function ProductTitle({ title }: { title: string }) {
+  const clip = useRef<HTMLSpanElement>(null);
+  const text = useRef<HTMLSpanElement>(null);
+  const animation = useRef<Animation | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  function stop() {
+    animation.current?.cancel();
+    animation.current = null;
+  }
+
+  function reveal() {
+    stop();
+    if (!clip.current || !text.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const distance = text.current.scrollWidth - clip.current.clientWidth;
+    if (distance <= 0) return;
+    const travel = Math.max(600, distance * 12); // about 80px/s: readable, and long titles do not take half a minute
+    animation.current = text.current.animate(
+      [{ transform: "translateX(0)", offset: 0 }, { transform: `translateX(-${distance}px)`, offset: travel / (travel * 2 + 1500) }, { transform: `translateX(-${distance}px)`, offset: (travel + 1500) / (travel * 2 + 1500) }, { transform: "translateX(0)", offset: 1 }],
+      { duration: travel * 2 + 1500, delay: 400, easing: "linear" },
+    );
+  }
+
+  useEffect(() => () => stop(), []);
+  return (
+    <div className="min-w-0">
+      <h3 className="text-lg font-semibold leading-snug text-brand">
+        <button type="button" className="block max-w-full text-left focus-visible:outline-2 focus-visible:outline-ring"
+          aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}
+          onMouseEnter={reveal} onMouseLeave={stop} onFocus={reveal} onBlur={stop}>
+          <span ref={clip} className="block overflow-hidden text-ellipsis whitespace-nowrap">
+            <span ref={text} className="inline-block whitespace-nowrap align-bottom" aria-hidden="true">{title}</span>
+          </span>
+          <span className="sr-only">{title}</span>
+        </button>
+      </h3>
+      {expanded && <p className="mt-1 break-words text-sm text-copy-70">{title}</p>}
+    </div>
+  );
+}
+
 export function ExperienceShopClient({
   experienceSlug,
 }: {
@@ -46,9 +88,18 @@ export function ExperienceShopClient({
   // `experience`/`campaign` are stable across pages (the server returns them
   // identically on every page); only `products` accumulates.
   const [rewardsOpen, setRewardsOpen] = useState(false);
+  const [rewardsVisited, setRewardsVisited] = useState(false);
+  const [shopifyRewards, setShopifyRewards] = useState<RewardSourceState>({ resolved: false, count: 0, hadError: false });
+  const [commerceRewards, setCommerceRewards] = useState<RewardSourceState>({ resolved: false, count: 0, hadError: false });
+  const shopifyResolved = useCallback((count: number, hadError: boolean) => setShopifyRewards({ resolved: true, count, hadError }), []);
+  const commerceResolved = useCallback((count: number, hadError: boolean) => setCommerceRewards({ resolved: true, count, hadError }), []);
   const [shopMeta, setShopMeta] = useState<Pick<ShopResponse, "experience" | "campaign"> | null>(
     null,
   );
+  useEffect(() => {
+    setShopifyRewards({ resolved: false, count: 0, hadError: false });
+    setCommerceRewards({ resolved: false, count: 0, hadError: false });
+  }, [experienceSlug]);
   const [products, setProducts] = useState<ShopProduct[]>([]);
   const [hasNextPage, setHasNextPage] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -217,9 +268,9 @@ export function ExperienceShopClient({
   const renderProduct = (product: (typeof products)[number]) => (
               <PageCard
                 key={product.id}
-                className="flex min-w-0 flex-col justify-between overflow-hidden"
+                className="flex min-w-0 flex-col overflow-hidden !py-0 [&_[data-slot=card-content]]:flex [&_[data-slot=card-content]]:flex-1 [&_[data-slot=card-content]]:flex-col [&_[data-slot=card-content]]:p-4 sm:[&_[data-slot=card-content]]:p-5"
               >
-                <div className="flex h-full flex-col">
+                <div className="flex flex-1 flex-col">
                   <div className="overflow-hidden rounded-3xl border border-edge/10">
                     {product.imageUrl && !failedImageIds.has(product.id) ? (
                       <Image
@@ -253,20 +304,16 @@ export function ExperienceShopClient({
                     )}
                   </div>
 
-                  <div className="mt-4 flex min-w-0 flex-1 flex-col sm:mt-5">
-                    <h3 className="break-words text-lg font-semibold leading-snug text-brand">
-                      {product.title}
-                    </h3>
-                    <p className="mt-1 text-sm font-medium text-ink">
+                  <div className="mt-3 flex min-w-0 flex-1 flex-col">
+                    <ProductTitle title={product.title} />
+                    <p className="mt-1 min-h-[1.5em] text-sm font-medium text-ink">
                       {product.priceText || "See price in store"}
                     </p>
-                    {product.description && (
-                      <p className="mt-2 line-clamp-3 break-words text-sm leading-6 text-copy-65">
-                        {product.description}
-                      </p>
-                    )}
+                    <div className="mt-2 h-[4.5em] text-sm leading-normal text-copy-65">
+                      <p className="line-clamp-3 break-words [overflow-wrap:anywhere]">{product.description || ""}</p>
+                    </div>
 
-                    <div className="mt-auto pt-5">
+                    <div className="mt-auto pt-3">
                       <Button
                         type="button"
                         onClick={() => handleOpenProduct(product)}
@@ -374,7 +421,7 @@ export function ExperienceShopClient({
             loading, failed (with Retry) and empty states. */}
         <Collapsible
           open={rewardsOpen}
-          onOpenChange={setRewardsOpen}
+          onOpenChange={(open) => { setRewardsOpen(open); if (open) setRewardsVisited(true); }}
           className="rounded-lg border border-edge/10 bg-inset/10"
         >
           <CollapsibleTrigger className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm">
@@ -384,16 +431,25 @@ export function ExperienceShopClient({
             </span>
             <span className="shrink-0 text-xs text-copy-65">{rewardsOpen ? "Hide" : "Show"}</span>
           </CollapsibleTrigger>
-          <CollapsibleContent>
-            {rewardsOpen ? (
+          <CollapsibleContent forceMount>
+            {rewardsVisited ? (
               <div className="space-y-6 border-t border-edge/10 px-4 py-4">
-                <ShopifyShopRewardCard experienceSlug={experienceSlug} />
+                <ShopifyShopRewardCard key={experienceSlug} experienceSlug={experienceSlug} onResolved={shopifyResolved} />
+                {/* Commerce7 needs the campaign from the products response. Until then say so, but only once
+                    Shopify has stopped showing its own loader, so the panel is never blank or doubly loading. */}
+                {!shopSettled && shopifyRewards.resolved && (
+                  <p role="status" aria-busy="true" className="text-sm text-copy-65">Loading more rewards…</p>
+                )}
                 {shopSettled && (
                   <Commerce7RewardsClient
                     experienceSlug={experienceSlug}
                     campaignId={shopMeta?.campaign?.id}
+                    onResolved={commerceResolved}
                     hideEmptyState
                   />
+                )}
+                {shopSettled && shouldShowEmptyRewards([shopifyRewards, commerceRewards]) && (
+                  <p className="text-sm text-copy-65">No rewards to claim right now.</p>
                 )}
               </div>
             ) : null}

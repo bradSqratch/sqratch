@@ -190,7 +190,7 @@ describe("brand funnel stage counts", () => {
     assert.equal(c.entry, 3, "boundary instants included, one ms outside excluded, other brand excluded");
     assert.equal(c.unlock, unlocks.filter((u) => (u.campaign as Row).brandId === "B1" && inPeriod(u.createdAt as Date)).length);
     assert.equal(c.lessonStart, own("lesson_started"));
-    assert.equal(c.lessonCompletion, own("lesson_completed"));
+    assert.equal(c.lessonCompletion, null, "player video-end events are not credited completions and no first-credit campaign is stored: null, never an event count");
     assert.equal(c.qualification, null, "not attributable to a campaign: null, never a fabricated zero");
     assert.equal(c.merchantHandoff, clicks.filter((k) => k.attributedBrandId === "B1" && inPeriod(k.createdAt as Date)).length);
     const direct = brandOrders("provider");
@@ -302,7 +302,7 @@ describe("no ratios, no money, no mixed currencies", () => {
       for (const stage of stages) {
         assert.ok(Object.keys(stage).every((k) => ["key", "label", "count", "unit", "basis", "note"].includes(k)), JSON.stringify(stage));
         assert.ok(stage.count === null || Number.isInteger(stage.count));
-        assert.ok(["events", "unlocks", "learners", "orders"].includes(stage.unit));
+        assert.ok(["events", "unlocks", "learners", "orders", "completions"].includes(stage.unit));
         assert.match(stage.basis, /UTC/);
         assert.doesNotMatch(`${stage.label} ${stage.note ?? ""}`, /%|percent|\brate\b|ratio/i);
       }

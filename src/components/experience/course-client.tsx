@@ -6,6 +6,7 @@ import { fetchJson, getErrorMessage } from "@/components/experience/client-utils
 import { courseRewardLine } from "@/lib/checkpoint-copy";
 import { ExperienceShell, GatePanel, LoadingView, ErrorView, PageCard, ProgressBar } from "@/components/experience/experience-shell";
 import type { ExperienceShellData } from "@/components/experience/types";
+import { formatDuration } from "@/lib/format-duration";
 import { Button } from "@/components/ui/button";
 
 type CourseResponse = {
@@ -172,7 +173,7 @@ export function ExperienceCourseClient({
                       {lessonProgress?.isCompleted
                         ? "Completed"
                         : lessonProgress?.lastPositionSeconds
-                          ? `Last watched at ${lessonProgress.lastPositionSeconds}s`
+                          ? `Last watched at ${formatDuration(lessonProgress.lastPositionSeconds)}`
                           : "Not started"}
                     </p>
                   </div>

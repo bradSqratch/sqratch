@@ -43,21 +43,35 @@ export class ViewerBindingUnavailableError extends Error {
 
 const TAG_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
-function bindingKey(): Buffer {
+function bindingKey(purpose: string): Buffer {
   const secret = process.env.NEXTAUTH_SECRET;
   if (!secret) throw new ViewerBindingUnavailableError();
-  return createHmac("sha256", secret).update("sqratch:viewer-tag:v1").digest();
+  return createHmac("sha256", secret).update(purpose).digest();
 }
 
-/** The tag for a viewer, or null when the viewer has no durable identity yet. */
-export function viewerTagFor(viewer: ViewerIdentity): string | null {
-  const identity = viewer.userId
+function identityFor(viewer: ViewerIdentity) {
+  return viewer.userId
     ? `u:${viewer.userId}`
     : viewer.sessionId && !viewer.sessionLinkedUserId
       ? `s:${viewer.sessionId}:-`
       : null;
-  if (!identity) return null;
-  return createHmac("sha256", bindingKey()).update(identity).digest("base64url");
+}
+
+/** The tag for a viewer, or null when the viewer has no durable identity yet. */
+export function viewerTagFor(viewer: ViewerIdentity): string | null {
+  const identity = identityFor(viewer);
+  return identity
+    ? createHmac("sha256", bindingKey("sqratch:viewer-tag:v1")).update(identity).digest("base64url")
+    : null;
+}
+
+/** Browser-storage scope only. The mutation routes never accept this value. */
+export function lessonResumeNamespace(viewer: ViewerIdentity, lessonId: string): string | null {
+  const identity = identityFor(viewer);
+  return identity
+    ? createHmac("sha256", bindingKey("sqratch:device-resume:v1"))
+        .update(JSON.stringify([identity, lessonId])).digest("base64url")
+    : null;
 }
 
 /** Compares the tag a page sent with the viewer the request's cookies resolve to. */
