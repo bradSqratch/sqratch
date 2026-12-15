@@ -17,6 +17,7 @@ import {
   summarizeCourse,
   type CourseDraft,
 } from "@/lib/course-draft";
+import { summarizeCourseContent } from "@/lib/creator-lesson-summary";
 
 type Course = {
   id: string;
@@ -30,6 +31,8 @@ type Course = {
     title: string;
     description: string | null;
     videoSource: "YOUTUBE" | "UPLOAD";
+    participationPolicy?: "LEGACY_SELF_REPORTED" | "CHECKPOINT";
+    productCount: number;
   }>;
 };
 
@@ -370,6 +373,7 @@ function EditableCourseCard({
   useUnsavedChanges(isCourseDraftDirty(draft, savedDraft));
 
   const summary = summarizeCourse(course);
+  const content = summarizeCourseContent(course.lessons);
 
   const lessonManagementHref = `/dashboard/creator/courses/${course.id}/lessons`;
 
@@ -380,6 +384,16 @@ function EditableCourseCard({
         <span className="rounded-full border border-edge/15 px-2.5 py-0.5">{summary.accessLabel}</span>
         <span className="rounded-full border border-edge/15 px-2.5 py-0.5 tabular-nums">{summary.pointsLabel}</span>
         <span className="rounded-full border border-edge/15 px-2.5 py-0.5 tabular-nums">{summary.lessonCountLabel}</span>
+        <span className="rounded-full border border-edge/15 px-2.5 py-0.5 tabular-nums">{content.productsLabel}</span>
+        <span
+          className={
+            content.checkpointCount > 0
+              ? "rounded-full border border-emerald-500/30 px-2.5 py-0.5 tabular-nums text-emerald-700 dark:text-emerald-300"
+              : "rounded-full border border-edge/15 px-2.5 py-0.5 tabular-nums"
+          }
+        >
+          {content.checkpointsLabel}
+        </span>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-2">

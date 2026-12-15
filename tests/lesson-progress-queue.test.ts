@@ -451,6 +451,19 @@ describe("completion survives a hide, a timeout and a lost response", () => {
     assert.equal(h.saved.filter((s) => s.lessonId === "L2").length, 0);
   });
 
+  test("a held completion and its retry are isolated from another viewer on the same lesson", async () => {
+    const viewer = { key: "member-a" };
+    const h = harness2({ viewer });
+    assert.equal(h.saver.enqueue({ ...completed(), viewerKey: viewer.key }), true);
+    viewer.key = "member-b";
+    assert.equal(h.saver.enqueue({ ...completed(), viewerKey: viewer.key }), true);
+    await h.settle(0, "ok");
+    assert.equal(h.sent[1]?.viewerKey, "member-b");
+    assert.equal(h.saver.retry("L1"), false);
+    await h.settle(1, "ok");
+    assert.deepEqual(h.saved.map((entry) => entry.viewerKey), ["member-a", "member-b"]);
+  });
+
   test("progress saves are still never retried", async () => {
     const h = harness2();
     h.saver.enqueue(item());

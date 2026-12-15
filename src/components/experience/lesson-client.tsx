@@ -12,19 +12,24 @@ import {
 import {
   fetchJson,
   getErrorMessage,
+  RequestError,
 } from "@/components/experience/client-utils";
 import { ExperienceShell, GatePanel, LoadingView, ErrorView, PageCard } from "@/components/experience/experience-shell";
 import { LessonCheckpoint } from "@/components/experience/lesson-checkpoint";
 import type { ExperienceShellData } from "@/components/experience/types";
 import { Button } from "@/components/ui/button";
+import { createResumeGuard } from "@/lib/lesson-resume-guard";
 import {
   createLessonProgressSaver,
   isRetryableSaveError,
+  isViewerChangedError,
+  LessonSaveViewerChangedError,
   type LessonSaveItem,
 } from "@/lib/lesson-progress-queue";
 import {
   createPlaybackTracker,
   formatPlaybackTime,
+  mergePlaybackProgress,
   resolveResumeStart,
 } from "@/lib/lesson-playback-tracker";
 import {
@@ -82,6 +87,8 @@ type LessonWindow = Window &
   };
 
 type LessonResponse = {
+  /** Identifies the viewer this page was opened for; saves carry it so they are never credited to another. */
+  viewerTag: string | null;
   experience: ExperienceShellData;
   course: {
     id: string;
@@ -114,6 +121,7 @@ type LessonResponse = {
 };
 
 type LessonProgressResponse = {
+  viewerTag: string | null;
   lessonProgress: Array<{
     lessonId: string;
     isCompleted: boolean;
@@ -177,10 +185,18 @@ type SavedLessonProgress = {
 
 type LessonSaveEvent =
   | { type: "saved"; item: LessonSaveItem; result: SavedLessonProgress }
-  | { type: "gave-up"; item: LessonSaveItem; retryable: boolean; message: string };
+  | { type: "gave-up"; item: LessonSaveItem; retryable: boolean; viewerChanged: boolean; message: string };
 
-// Who is on the page, so a queued save is never delivered under a different viewer.
+// The viewer tag the page was opened for, so a queued save is never delivered under a different
+// viewer. The server checks it against the real session too; this is only the first line.
 let currentViewerKey: string | undefined;
+
+/** The server refused a save because the cookies now belong to a different viewer than the page's. */
+const isViewerRejection = (error: unknown) =>
+  error instanceof RequestError &&
+  error.status === 409 &&
+  typeof error.code === "string" &&
+  error.code.startsWith("VIEWER_");
 
 /** Abort a save the server has not answered within this long; it is then retried. */
 const SAVE_TIMEOUT_MS = 15000;
@@ -190,14 +206,16 @@ const lessonSaveListeners = new Set<(event: LessonSaveEvent) => void>();
 // One queue for the whole page session, so a pending save outlives the lesson component that
 // requested it (the lesson route is a dynamic segment and remounts on every lesson change).
 const lessonSaver = createLessonProgressSaver<SavedLessonProgress>({
-  send: (item, signal) =>
-    fetchJson<SavedLessonProgress>("/api/progress/lesson", {
+  send: async (item, signal) => {
+    try {
+      return await fetchJson<SavedLessonProgress>("/api/progress/lesson", {
       method: "POST",
       signal,
       headers: { "Content-Type": "application/json" },
       // The completion must survive the page being closed or navigated away right after the end.
       keepalive: item.kind === "completed",
       body: JSON.stringify({
+        viewerTag: item.viewerKey,
         lessonId: item.lessonId,
         lastPositionSeconds: Math.floor(item.seconds),
         isCompleted: item.isCompleted,
@@ -207,7 +225,17 @@ const lessonSaver = createLessonProgressSaver<SavedLessonProgress>({
             ? Math.min(100, Math.round((item.seconds / item.duration) * 100))
             : null,
       }),
-    }),
+      });
+    } catch (error) {
+      // Never an ordinary failure: the server will not accept this save for the current viewer.
+      if (isViewerRejection(error)) {
+        throw new LessonSaveViewerChangedError(
+          "You are signed in as a different account than this page was opened for.",
+        );
+      }
+      throw error;
+    }
+  },
   isRetryable: isRetryableSaveError,
   timeoutMs: SAVE_TIMEOUT_MS,
   getViewerKey: () => currentViewerKey,
@@ -219,11 +247,13 @@ const lessonSaver = createLessonProgressSaver<SavedLessonProgress>({
   },
   onGiveUp: (item, error) => {
     console.error("Failed to save lesson progress:", error);
+    const viewerChanged = isViewerChangedError(error);
     lessonSaveListeners.forEach((listener) =>
       listener({
         type: "gave-up",
         item,
-        retryable: isRetryableSaveError(error),
+        viewerChanged,
+        retryable: viewerChanged || isRetryableSaveError(error),
         message: getErrorMessage(error, "Progress could not be saved."),
       }),
     );
@@ -269,6 +299,7 @@ export function ExperienceLessonClient({
   const resumePositionRef = useRef(0);
   const resumeCompletedRef = useRef(false);
   const ytVideoIdRef = useRef<string | null>(null);
+  const resumeGuardRef = useRef<ReturnType<typeof createResumeGuard> | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playerId = useId();
   const lessonIdRef = useRef(lessonId);
@@ -289,6 +320,7 @@ export function ExperienceLessonClient({
   const [resumeOffer, setResumeOffer] = useState<{ seconds: number } | null>(null);
   const [saveFailure, setSaveFailure] = useState<{
     retryable: boolean;
+    viewerChanged?: boolean;
     message: string;
   } | null>(null);
 
@@ -315,7 +347,7 @@ export function ExperienceLessonClient({
     // A completion that could not be saved earlier is still retryable when the viewer comes back.
     const unsaved = lessonSaver
       .failures()
-      .find((item) => item.lessonId === lessonId && item.kind === "completed");
+      .find((item) => item.lessonId === lessonId && item.kind === "completed" && item.viewerKey === currentViewerKey);
     setSaveFailure(
       unsaved ? { retryable: true, message: "Progress could not be saved." } : null,
     );
@@ -328,32 +360,41 @@ export function ExperienceLessonClient({
 
   useEffect(() => {
     if (!data) return;
-    currentViewerKey = data.experience.isLoggedIn ? "member" : "guest";
+    currentViewerKey = data.viewerTag ?? undefined;
   }, [data]);
 
   useEffect(() => {
+    let cancelled = false;
     async function load() {
       setLoading(true);
       setError(null);
 
       try {
-        const [lessonResult, progressResult] = await Promise.all([
-          fetchJson<LessonResponse>(
-            `/api/public/experience/${experienceSlug}/lessons/${lessonId}`,
-          ),
-          fetchJson<LessonProgressResponse>(`/api/progress/lesson?lessonId=${lessonId}`),
-        ]);
+        // Opening a lesson can establish a guest cookie. Read progress only after that response
+        // so both responses describe the same viewer, including on the first visit.
+        const lessonResult = await fetchJson<LessonResponse>(
+          `/api/public/experience/${experienceSlug}/lessons/${lessonId}`,
+        );
+        const progressResult = await fetchJson<LessonProgressResponse>(
+          `/api/progress/lesson?lessonId=${lessonId}`,
+        );
 
+        if (!lessonResult.viewerTag || lessonResult.viewerTag !== progressResult.viewerTag) {
+          throw new Error("Your account changed while this page was loading. Reload to continue.");
+        }
+
+        if (cancelled) return;
         setData(lessonResult);
         setProgress(progressResult);
       } catch (error) {
-        setError(getErrorMessage(error, "Failed to load lesson."));
+        if (!cancelled) setError(getErrorMessage(error, "Failed to load lesson."));
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
-    load();
+    void load();
+    return () => { cancelled = true; };
   }, [experienceSlug, lessonId]);
 
   useEffect(() => {
@@ -408,11 +449,21 @@ export function ExperienceLessonClient({
         return;
       }
 
+      // A result (success or held) for a viewer other than the one on this page must never touch
+      // this page's state: after navigation the page belongs to the new viewer.
+      if (event.item.viewerKey && event.item.viewerKey !== currentViewerKey) {
+        return;
+      }
+
       if (event.type === "gave-up") {
-        if (event.item.kind === "completed") {
+        if (event.item.kind === "completed" || event.viewerChanged) {
           // Allow the next near-end tick or end event to ask again, and tell the viewer.
-          tracker.completionFailed();
-          setSaveFailure({ retryable: event.retryable, message: event.message });
+          if (event.item.kind === "completed") tracker.completionFailed();
+          setSaveFailure({
+            retryable: event.retryable,
+            viewerChanged: event.viewerChanged,
+            message: event.message,
+          });
         }
         return;
       }
@@ -423,14 +474,8 @@ export function ExperienceLessonClient({
       }
 
       setProgress((previous) => ({
-        lessonProgress: [
-          {
-            lessonId: event.result.progress.lessonId,
-            lastPositionSeconds: event.result.progress.lastPositionSeconds,
-            isCompleted: event.result.progress.isCompleted,
-            updatedAt: event.result.progress.updatedAt,
-          },
-        ],
+        viewerTag: event.item.viewerKey ?? null,
+        lessonProgress: [mergePlaybackProgress(previous?.lessonProgress[0], event.result.progress)],
         courseProgress: previous?.courseProgress || [],
       }));
     };
@@ -468,12 +513,19 @@ export function ExperienceLessonClient({
     if (lessonSaver.retry(lessonId)) {
       tracker.retrying();
       setSaveFailure(null);
+    } else if (saveFailure?.viewerChanged && lessonSaver.retry(lessonId, "started")) {
+      setSaveFailure(null);
+    } else if (saveFailure?.viewerChanged) {
+      // Only progress ticks were held: let this viewer send again; the server still verifies who it is.
+      lessonSaver.releaseViewer(currentViewerKey);
+      setSaveFailure(null);
     }
-  }, [lessonId, tracker]);
+  }, [lessonId, saveFailure?.viewerChanged, tracker]);
 
   // The player is already cued at the resume point, so these never seek-and-autoplay behind the
   // viewer's back: Resume is an explicit Play, Start over only moves the playhead.
   const startOrResume = useCallback(() => {
+    resumeGuardRef.current?.markInteracted();
     setResumeOffer(null);
     if (videoRef.current) {
       void videoRef.current.play();
@@ -483,6 +535,7 @@ export function ExperienceLessonClient({
   }, []);
 
   const startOver = useCallback(() => {
+    resumeGuardRef.current?.markInteracted();
     setResumeOffer(null);
     if (videoRef.current) {
       videoRef.current.currentTime = 0;
@@ -547,44 +600,55 @@ export function ExperienceLessonClient({
       }
 
       ytVideoIdRef.current = videoId;
-      // Cue at the saved position instead of seeking once ready: seeking a ready player can start
-      // playback, which would report a start (and even a finish) without the viewer pressing Play.
-      const initialStart = resolveResumeStart({
-        lastPositionSeconds: resumePositionRef.current,
-        isCompleted: resumeCompletedRef.current,
-      });
-
+      // Cue at zero until the duration is known. An explicit Play while metadata is
+      // still loading starts there and the resume guard must leave that playback alone.
+      let hasPlayed = false;
       ytPlayerRef.current = new YT.Player(playerId, {
         videoId,
         playerVars: {
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
-          ...(initialStart.startSeconds > 0
-            ? { start: initialStart.startSeconds }
-            : {}),
         },
         events: {
           onReady: (event: { target: LessonYouTubePlayer }) => {
-            // The duration is only known now: a position at the very end restarts instead.
-            const plan = resolveResumeStart({
-              lastPositionSeconds: resumePositionRef.current,
-              isCompleted: resumeCompletedRef.current,
-              durationSeconds: event.target.getDuration(),
+            // The duration may not be known yet (getDuration() is 0 until metadata arrives): the
+            // guard decides now if it can, and otherwise keeps asking, a bounded number of times.
+            if (cancelled || hasPlayed) return;
+            const target = event.target;
+            resumeGuardRef.current?.cancel();
+            const guard = createResumeGuard({
+              getSaved: () => ({
+                lastPositionSeconds: resumePositionRef.current,
+                isCompleted: resumeCompletedRef.current,
+              }),
+              getDuration: () => target.getDuration(),
+              getCurrentTime: () => target.getCurrentTime(),
+              cuedAtSeconds: 0,
+              cueAt: (seconds) => target.cueVideoById?.({ videoId, startSeconds: seconds }),
+              setOffer: setResumeOffer,
+              schedule: (run, delayMs) => {
+                const handle = window.setTimeout(run, delayMs);
+                return () => window.clearTimeout(handle);
+              },
             });
-            if (initialStart.startSeconds > 0 && plan.startSeconds === 0) {
-              event.target.cueVideoById?.({ videoId, startSeconds: 0 });
-            }
-            setResumeOffer(plan.offer ? { seconds: plan.startSeconds } : null);
+            resumeGuardRef.current = guard;
+            guard.start();
           },
           onStateChange: (event: {
             target: LessonYouTubePlayer;
             data: number;
           }) => {
+            if (cancelled) return;
             const player = event.target;
             const playerState = (window as LessonWindow).YT?.PlayerState;
 
+            // Cued / buffering / unstarted often arrive together with the duration.
+            if (event.data !== playerState?.PLAYING) resumeGuardRef.current?.nudge();
+
             if (event.data === playerState?.PLAYING) {
+              hasPlayed = true;
+              resumeGuardRef.current?.markInteracted();
               setResumeOffer(null);
               tracker.playing(player.getCurrentTime(), player.getDuration());
 
@@ -623,6 +687,8 @@ export function ExperienceLessonClient({
 
     return () => {
       cancelled = true;
+      resumeGuardRef.current?.cancel();
+      resumeGuardRef.current = null;
       if (ytPollRef.current) {
         window.clearInterval(ytPollRef.current);
         ytPollRef.current = null;
@@ -715,6 +781,7 @@ export function ExperienceLessonClient({
                   className="aspect-video w-full rounded-3xl border border-edge/10 bg-black"
                   src={data.lesson.videoAssetUrl}
                   onLoadedMetadata={(event) => {
+                    if (!event.currentTarget.paused) return;
                     // Position the playhead only; never start playback.
                     const plan = resolveResumeStart({
                       lastPositionSeconds: resumePositionRef.current,
@@ -786,8 +853,9 @@ export function ExperienceLessonClient({
                   className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200"
                 >
                   <span>
-                    Progress not saved.
-                    {saveFailure.retryable ? "" : ` ${saveFailure.message}`}
+                    {saveFailure.viewerChanged
+                      ? "Your account changed in another tab, so this lesson's progress wasn't saved. Switch back to the original account and Retry, or reload to continue with the current account."
+                      : `Progress not saved.${saveFailure.retryable ? "" : ` ${saveFailure.message}`}`}
                   </span>
                   {saveFailure.retryable ? (
                     <Button
@@ -798,6 +866,17 @@ export function ExperienceLessonClient({
                       onClick={retrySave}
                     >
                       Retry
+                    </Button>
+                  ) : null}
+                  {saveFailure.viewerChanged ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="rounded-full border-amber-500/40 bg-transparent"
+                      onClick={() => window.location.reload()}
+                    >
+                      Reload
                     </Button>
                   ) : null}
                 </div>
@@ -812,6 +891,8 @@ export function ExperienceLessonClient({
           <div className="space-y-6">
             {policy === "CHECKPOINT" ? (
               <LessonCheckpoint
+                key={data.viewerTag}
+                viewerTag={data.viewerTag ?? null}
                 experienceSlug={experienceSlug}
                 lessonId={lessonId}
                 points={rewardPoints}

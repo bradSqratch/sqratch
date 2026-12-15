@@ -97,16 +97,15 @@ export async function ensureViewerSession(options?: {
   if (cookieId) {
     const existing = await prisma.userSession.findUnique({
       where: { id: cookieId },
-      select: { id: true },
+      select: { id: true, userId: true },
     });
-    if (!existing) sessionId = generateSessionId();
+    if (!existing || (existing.userId && existing.userId !== options?.userId)) sessionId = generateSessionId();
   }
 
   await prisma.userSession.upsert({
     where: { id: sessionId },
     update: {
       lastSeenAt: new Date(),
-      userId: options?.userId || undefined,
       campaignId: options?.campaignId || undefined,
       qrCodeId: options?.qrCodeId || undefined,
     },

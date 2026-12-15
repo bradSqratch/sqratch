@@ -23,6 +23,24 @@ export type TrackerSave = {
   isCompleted: boolean;
 };
 
+type PlaybackProgress = {
+  lessonId: string;
+  lastPositionSeconds: number;
+  isCompleted: boolean;
+  updatedAt: string;
+};
+
+export function mergePlaybackProgress(previous: PlaybackProgress | undefined, incoming: PlaybackProgress): PlaybackProgress {
+  if (!previous || previous.lessonId !== incoming.lessonId) return incoming;
+  // A background completion can finish ahead of an earlier start or progress response.
+  return {
+    lessonId: incoming.lessonId,
+    lastPositionSeconds: Math.max(previous.lastPositionSeconds, incoming.lastPositionSeconds),
+    isCompleted: previous.isCompleted || incoming.isCompleted,
+    updatedAt: previous.updatedAt > incoming.updatedAt ? previous.updatedAt : incoming.updatedAt,
+  };
+}
+
 export function createPlaybackTracker(deps: {
   enqueue: (save: TrackerSave) => void;
   now: () => number;
@@ -57,15 +75,20 @@ export function createPlaybackTracker(deps: {
     },
     /** A periodic tick or a pause (`force`). */
     tick(seconds: number, duration: number, force = false) {
+      if (!startedRequested) return;
       const now = deps.now();
+      const percent = duration > 0 ? seconds / duration : 0;
+      if (percent >= COMPLETION_THRESHOLD && requestCompletion(seconds, duration)) {
+        lastProgressAt = now;
+        return;
+      }
       if (!force && now - lastProgressAt < PROGRESS_INTERVAL_MS) return;
       lastProgressAt = now;
-      const percent = duration > 0 ? seconds / duration : 0;
-      if (percent >= COMPLETION_THRESHOLD && requestCompletion(seconds, duration)) return;
       saveProgress(seconds, duration);
     },
     /** The video finished. The final playhead is saved even after the completion was confirmed. */
     ended(duration: number) {
+      if (!startedRequested || !Number.isFinite(duration) || duration <= 0) return;
       lastProgressAt = deps.now();
       if (requestCompletion(duration, duration)) return;
       saveProgress(duration, duration);

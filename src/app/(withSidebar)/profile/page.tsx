@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Eye, EyeOff, KeyRound } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { toast } from "sonner";
 import {
@@ -10,6 +10,7 @@ import {
   fetchJson,
   getErrorMessage,
 } from "@/components/experience/client-utils";
+import { PasswordInput } from "@/components/auth/password-input";
 import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,7 +24,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { validatePassword } from "@/lib/password-policy";
-import { cn } from "@/lib/utils";
 
 type UserProfile = {
   id: string;
@@ -31,37 +31,6 @@ type UserProfile = {
   email: string;
   imageUrl: string | null;
 };
-
-/** Password field with a right-aligned visibility toggle button. */
-function PasswordInput({
-  visible,
-  onToggleVisibility,
-  className,
-  ...props
-}: Omit<React.ComponentProps<typeof Input>, "type"> & {
-  visible: boolean;
-  onToggleVisibility: () => void;
-}) {
-  return (
-    <div className="relative">
-      <Input
-        type={visible ? "text" : "password"}
-        className={cn("border-edge/10 bg-inset/20 pr-10 text-ink", className)}
-        {...props}
-      />
-      <button
-        type="button"
-        onClick={onToggleVisibility}
-        aria-label={visible ? "Hide password" : "Show password"}
-        aria-pressed={visible}
-        disabled={props.disabled}
-        className="absolute inset-y-0 right-0 flex items-center rounded-r-md px-3 text-copy-60 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 cursor-pointer"
-      >
-        {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-      </button>
-    </div>
-  );
-}
 
 export default function ProfilePage() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -80,9 +49,8 @@ export default function ProfilePage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  // Bumped to hide every password field again (after a submit attempt or on close).
+  const [passwordHideSignal, setPasswordHideSignal] = useState(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const currentPasswordError =
@@ -168,9 +136,7 @@ export default function ProfilePage() {
       setConfirmPassword("");
       setPasswordSubmitAttempted(false);
       setPasswordServerError(null);
-      setShowCurrentPassword(false);
-      setShowNewPassword(false);
-      setShowConfirmPassword(false);
+      setPasswordHideSignal((signal) => signal + 1);
     }
   }
 
@@ -239,6 +205,7 @@ export default function ProfilePage() {
     event.preventDefault();
     setPasswordSubmitAttempted(true);
     setPasswordServerError(null);
+    setPasswordHideSignal((signal) => signal + 1);
 
     if (
       !currentPassword ||
@@ -448,6 +415,7 @@ export default function ProfilePage() {
                 Current password
               </Label>
               <PasswordInput
+                className="border-edge/10 bg-inset/20 text-ink"
                 id="current-password"
                 autoComplete="current-password"
                 value={currentPassword}
@@ -456,8 +424,7 @@ export default function ProfilePage() {
                   setCurrentPassword(event.target.value);
                   setPasswordServerError(null);
                 }}
-                visible={showCurrentPassword}
-                onToggleVisibility={() => setShowCurrentPassword((prev) => !prev)}
+                hideSignal={passwordHideSignal}
                 disabled={passwordSaving}
               />
               {currentPasswordError && (
@@ -472,6 +439,7 @@ export default function ProfilePage() {
                 New password
               </Label>
               <PasswordInput
+                className="border-edge/10 bg-inset/20 text-ink"
                 id="new-password"
                 autoComplete="new-password"
                 value={newPassword}
@@ -480,8 +448,7 @@ export default function ProfilePage() {
                   setNewPassword(event.target.value);
                   setPasswordServerError(null);
                 }}
-                visible={showNewPassword}
-                onToggleVisibility={() => setShowNewPassword((prev) => !prev)}
+                hideSignal={passwordHideSignal}
                 disabled={passwordSaving}
               />
               {newPasswordError && (
@@ -496,6 +463,7 @@ export default function ProfilePage() {
                 Confirm new password
               </Label>
               <PasswordInput
+                className="border-edge/10 bg-inset/20 text-ink"
                 id="confirm-password"
                 autoComplete="new-password"
                 value={confirmPassword}
@@ -504,8 +472,7 @@ export default function ProfilePage() {
                   setConfirmPassword(event.target.value);
                   setPasswordServerError(null);
                 }}
-                visible={showConfirmPassword}
-                onToggleVisibility={() => setShowConfirmPassword((prev) => !prev)}
+                hideSignal={passwordHideSignal}
                 disabled={passwordSaving}
               />
               {confirmPasswordError && (

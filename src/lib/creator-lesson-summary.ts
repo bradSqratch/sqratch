@@ -31,3 +31,36 @@ export function summarizeLesson(
     checkpointLabel: checkpoint ? "Checkpoint" : "Standard",
   };
 }
+
+export type CourseLessonCounts = {
+  participationPolicy?: "LEGACY_SELF_REPORTED" | "CHECKPOINT";
+  /** Active product attachments, from a relation `_count` loaded with the lesson list. */
+  productCount: number;
+};
+
+export type CourseContentSummary = {
+  productCount: number;
+  checkpointCount: number;
+  productsLabel: string;
+  checkpointsLabel: string;
+};
+
+/** Per-course totals from lesson rows already loaded for the whole page (no extra queries). */
+export function summarizeCourseContent(
+  lessons: readonly CourseLessonCounts[],
+): CourseContentSummary {
+  const productCount = lessons.reduce(
+    (total, lesson) => total + Math.max(0, lesson.productCount || 0),
+    0,
+  );
+  const checkpointCount = lessons.filter(
+    (lesson) => lesson.participationPolicy === "CHECKPOINT",
+  ).length;
+
+  return {
+    productCount,
+    checkpointCount,
+    productsLabel: plural(productCount, "product"),
+    checkpointsLabel: plural(checkpointCount, "checkpoint"),
+  };
+}

@@ -5,6 +5,11 @@ import { useCallback, useEffect, useState } from "react";
 import { signOut } from "next-auth/react";
 import CommonNavbar from "@/components/commonNavbar";
 import { Button } from "@/components/ui/button";
+import {
+  applicationStatusLabel,
+  placeholderApplicationSummary,
+  summarizeApplications,
+} from "@/lib/application-status-message";
 
 const SUPPORT_EMAIL = "support@sqratch.com";
 
@@ -42,7 +47,7 @@ function ApplicationCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-semibold">{label} application</p>
         <span className="rounded-full border border-edge/15 px-3 py-1 text-xs uppercase tracking-wider text-copy-70">
-          {application.status}
+          {applicationStatusLabel(application.status)}
         </span>
       </div>
       <p className="mt-1 text-xs text-copy-45">
@@ -51,6 +56,7 @@ function ApplicationCard({
       {application.status === "PENDING" ? (
         <p className="mt-3 text-sm text-copy-70">
           Under review. You will be notified via email once a decision is made.
+          No action is needed from you.
         </p>
       ) : null}
       {application.status === "APPROVED" ? (
@@ -66,7 +72,9 @@ function ApplicationCard({
       {application.status === "REJECTED" ? (
         <div className="mt-3 space-y-2 text-sm text-copy-70">
           <p>Your application was not approved.</p>
-          {application.reason ? <p>Reason: {application.reason}</p> : null}
+          {application.reason ? (
+            <p className="break-words">Reason: {application.reason}</p>
+          ) : null}
           <p>
             Questions? Contact{" "}
             <a className="underline" href={`mailto:${SUPPORT_EMAIL}`}>
@@ -121,6 +129,13 @@ export default function ApprovalPendingPage() {
     Boolean(item),
   );
 
+  const summary =
+    status || !loading
+      ? status
+        ? summarizeApplications(status.creator, status.brand)
+        : placeholderApplicationSummary("unavailable")
+      : placeholderApplicationSummary("loading");
+
   return (
     <div className="relative min-h-screen overflow-hidden bg-page text-ink">
       <div className="pointer-events-none absolute inset-0">
@@ -135,15 +150,20 @@ export default function ApprovalPendingPage() {
         <main className="mx-auto flex w-full max-w-4xl flex-1 items-center justify-center px-6 pt-24 pb-12">
           <div className="w-full max-w-2xl rounded-[32px] border border-edge/15 bg-glass-6 p-8 text-center shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_20px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-10">
             <div className="space-y-4">
-              <p className="text-sm uppercase tracking-[0.25em] text-copy-45">
-                Approval Pending
+              <p
+                className="text-sm uppercase tracking-[0.25em] text-copy-45"
+                data-testid="application-eyebrow"
+              >
+                {summary.eyebrow}
               </p>
-              <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">
-                Wait for your approval from the admin
+              <h1
+                className="break-words text-4xl font-semibold tracking-tight sm:text-5xl"
+                data-testid="application-heading"
+              >
+                {summary.heading}
               </h1>
               <p className="mx-auto max-w-xl text-base leading-7 text-copy-70">
-                You will be notified via email once approved. Until then, your
-                account cannot access the dashboard.
+                {summary.body}
               </p>
             </div>
 

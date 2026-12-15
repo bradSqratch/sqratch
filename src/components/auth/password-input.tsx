@@ -5,12 +5,23 @@ import { Eye, EyeOff } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-/** Password field with a labelled show/hide toggle. Visibility is local state. */
+/**
+ * Password field with a labelled show/hide toggle. Visibility is local state.
+ * Callers that keep the field mounted across submits can change the optional
+ * `hideSignal` to hide the password again without remounting (and so without
+ * losing focus).
+ */
 export function PasswordInput({
   className,
+  hideSignal,
   ...props
-}: Omit<React.ComponentProps<typeof Input>, "type">) {
+}: Omit<React.ComponentProps<typeof Input>, "type"> & { hideSignal?: number }) {
   const [visible, setVisible] = useState(false);
+  const [seenHideSignal, setSeenHideSignal] = useState(hideSignal);
+  if (seenHideSignal !== hideSignal) {
+    setSeenHideSignal(hideSignal);
+    setVisible(false);
+  }
 
   return (
     <div className="relative">

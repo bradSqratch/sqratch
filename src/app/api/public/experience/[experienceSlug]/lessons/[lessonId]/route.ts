@@ -4,6 +4,9 @@ import { getAuthorizedLessonVideoUrl } from "@/lib/lesson-video-playback";
 import { mintCampaignReturnToken } from "@/lib/public-experience-entry";
 import { getLearnerLessonState } from "@/lib/learning-awards";
 import prisma from "@/lib/prisma";
+import { attachSessionCookie, ensureViewerSession } from "@/lib/session";
+import { viewerTagFor } from "@/lib/viewer-binding";
+import { resolveBindingViewer } from "@/lib/viewer-binding-request";
 
 const PRIVATE_NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store",
@@ -69,6 +72,16 @@ export async function GET(
       return NextResponse.json({ error: "Lesson not found." }, { status: 404 });
     }
 
+    // A guest needs a durable session before the page can save anything: the viewer tag the page
+    // carries is derived from it. Minting it here (and not on the first save) means the tag never
+    // changes under the page. A signed-in viewer or one with a live session mints nothing.
+    let mintedSessionId: string | null = null;
+    let viewerIdentity = await resolveBindingViewer(access.viewer);
+    if (!viewerIdentity.userId && (!viewerIdentity.sessionId || viewerIdentity.sessionLinkedUserId)) {
+      mintedSessionId = await ensureViewerSession({ request, forceNew: true });
+      viewerIdentity = { sessionId: mintedSessionId };
+    }
+
     const canAccess =
       lesson.course.access === "PUBLIC" || access.canAccessPrivate;
     const videoAssetUrl = await getAuthorizedLessonVideoUrl({
@@ -92,9 +105,10 @@ export async function GET(
         ? lesson.course.lessons[lessonIndex + 1]
         : null;
 
-    return NextResponse.json(
+    const response = NextResponse.json(
       {
         data: {
+          viewerTag: viewerTagFor(viewerIdentity),
           experience: {
             id: access.experience.id,
             slug: access.experience.slug,
@@ -151,6 +165,8 @@ export async function GET(
         headers: PRIVATE_NO_STORE_HEADERS,
       },
     );
+    if (mintedSessionId) attachSessionCookie(response, mintedSessionId);
+    return response;
   } catch (error) {
     console.error(
       "[public/experience/[experienceSlug]/lessons/[lessonId]] Error:",

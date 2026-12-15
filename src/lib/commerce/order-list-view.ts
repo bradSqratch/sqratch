@@ -115,3 +115,44 @@ export function summarizeActiveFilters(filters: OrderSecondaryFilters): string {
   const parts = listActiveSecondaryFilters(filters);
   return parts.length === 0 ? "More filters" : `More filters · ${parts.join(", ")}`;
 }
+
+/**
+ * Store labels for the Orders list and Store filter. A connection's display name is what the brand
+ * recognises; an empty one falls back to its external account id. When two connections would show
+ * the same label (two stores both called "Acme"), the account id is appended so they stay distinct.
+ */
+export function buildStoreLabels(
+  connections: ReadonlyArray<{ connectionId: string; displayName?: string | null; externalAccountId: string }>,
+): Map<string, string> {
+  const base = connections.map((c) => ({
+    id: c.connectionId,
+    label: c.displayName?.trim() || c.externalAccountId,
+    accountId: c.externalAccountId,
+  }));
+  const counts = new Map<string, number>();
+  for (const entry of base) counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1);
+  return new Map(
+    base.map((entry) => [
+      entry.id,
+      (counts.get(entry.label) ?? 0) > 1 && entry.label !== entry.accountId
+        ? `${entry.label} (${entry.accountId})`
+        : entry.label,
+    ]),
+  );
+}
+
+/**
+ * "Provider — Store (account id)" for an order's detail header. Tolerates a blank display name and
+ * does not repeat the account id when it is the name.
+ */
+export function describeOrderStore(order: {
+  providerLabel: string;
+  connectionDisplayName?: string | null;
+  connectionExternalAccountId?: string | null;
+}): string {
+  const name = order.connectionDisplayName?.trim() ?? "";
+  const accountId = order.connectionExternalAccountId?.trim() ?? "";
+  if (!name && !accountId) return order.providerLabel;
+  if (!name || name === accountId) return `${order.providerLabel} — ${name || accountId}`;
+  return accountId ? `${order.providerLabel} — ${name} (${accountId})` : `${order.providerLabel} — ${name}`;
+}

@@ -8,8 +8,11 @@ import {
 } from "@/lib/learning-awards";
 import { learningErrorResponse } from "@/lib/learning-awards-http";
 import prisma from "@/lib/prisma";
+import { checkViewerTag, viewerRejectionBody, viewerTagFor } from "@/lib/viewer-binding";
+import { resolveBindingViewer } from "@/lib/viewer-binding-request";
 
 const NO_STORE = { "Cache-Control": "private, no-store" };
+const accessDenied = () => NextResponse.json({ error: "You do not have access to this lesson." }, { status: 403, headers: NO_STORE });
 
 type RouteContext = { params: Promise<{ experienceSlug: string; lessonId: string }> };
 
@@ -25,10 +28,7 @@ async function resolveLesson(request: NextRequest, context: RouteContext) {
   });
   if (!lesson) return { error: NextResponse.json({ error: "Lesson not found." }, { status: 404 }) } as const;
 
-  if (lesson.course.access === "PRIVATE" && !access.canAccessPrivate) {
-    return { error: NextResponse.json({ error: "You do not have access to this lesson." }, { status: 403 }) } as const;
-  }
-  return { access, lessonId: lesson.id } as const;
+  return { access, lessonId: lesson.id, canAccess: lesson.course.access === "PUBLIC" || access.canAccessPrivate } as const;
 }
 
 /** The question and options, never the answer. Anonymous viewers get `requiresSignIn`. */
@@ -36,6 +36,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
   try {
     const resolved = await resolveLesson(request, context);
     if ("error" in resolved) return resolved.error;
+    if (!resolved.canAccess) return accessDenied();
     const { access, lessonId } = resolved;
     const userId = access.viewer.userId;
 
@@ -50,6 +51,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
           qualified: state.qualified,
           claimStatus: state.claimStatus,
           requiresSignIn: isCheckpoint && !userId,
+          // Lets the page discard a state that belongs to a different viewer than it opened for.
+          viewerTag: viewerTagFor(await resolveBindingViewer(access.viewer)),
         },
       },
       { headers: NO_STORE },
@@ -70,15 +73,24 @@ export async function POST(request: NextRequest, context: RouteContext) {
     if ("error" in resolved) return resolved.error;
     const { access, lessonId } = resolved;
 
-    const userId = access.viewer.userId;
-    if (!userId) return NextResponse.json({ error: "Sign in to answer." }, { status: 401 });
-
-    let body: { checkpointId?: unknown; selectedIndex?: unknown } | null = null;
+    let body: { checkpointId?: unknown; selectedIndex?: unknown; viewerTag?: unknown } | null = null;
     try {
       body = await request.json();
     } catch {
       body = null;
     }
+
+    // An answer belongs to the viewer the page was opened for. Checked before the sign-in test so
+    // a viewer who signed out in another tab is told the account changed, not just "sign in".
+    const viewerCheck = checkViewerTag(body?.viewerTag, await resolveBindingViewer(access.viewer));
+    if (!viewerCheck.ok) {
+      return NextResponse.json(viewerRejectionBody(viewerCheck.code), { status: 409, headers: NO_STORE });
+    }
+
+    if (!resolved.canAccess) return accessDenied();
+    const userId = access.viewer.userId;
+    if (!userId) return NextResponse.json({ error: "Sign in to answer." }, { status: 401 });
+
     const checkpointId = typeof body?.checkpointId === "string" ? body.checkpointId.trim() : "";
     const selectedIndex = body?.selectedIndex;
     if (!checkpointId || typeof selectedIndex !== "number" || !Number.isInteger(selectedIndex) || selectedIndex < 0) {

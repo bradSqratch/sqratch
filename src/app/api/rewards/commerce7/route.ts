@@ -5,7 +5,7 @@ import { resolveSession } from "@/lib/auth-session";
 import { getRewardClaimContext } from "@/lib/reward-access";
 import { getUserSpendablePointBalance } from "@/lib/points";
 import { getActiveCommerceConnection, isConnectionUsable } from "@/lib/commerce/connection-service";
-import { commerce7OfferAvailable, commerce7OfferEligibility, commerce7OfferUnavailableReason, frozenExclusiveAccess, serializeCommerce7Claim } from "@/lib/commerce7-reward-domain";
+import { commerce7OfferAvailable, commerce7OfferEligibility, commerce7ClaimBrandName, commerce7OfferUnavailableReason, frozenExclusiveAccess, serializeCommerce7Claim } from "@/lib/commerce7-reward-domain";
 import { rewardErrorResponse } from "@/lib/commerce7-reward-http";
 import { commerce7RewardsApply, restrictedViewer } from "@/lib/commerce7-reward-viewer";
 import { validateCommerce7StorefrontUrl } from "@/lib/commerce/providers/commerce7-connection-config";
@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
     }
     const [offers, claims, points] = await Promise.all([
       prisma.brandRewardOffer.findMany({ where: { provider: "COMMERCE7", brandId: { in: context.brandIds }, isActive: true }, include: { brand: { select: { name: true } }, products: { select: { title: true, externalProductId: true } } }, orderBy: { pointsCost: "asc" }, take: 100 }),
-      prisma.commerceRewardRedemption.findMany({ where: { userId: session.user.id, provider: "COMMERCE7", ...(request.nextUrl.searchParams.has("experienceSlug") || request.nextUrl.searchParams.has("campaignId") ? { brandId: { in: context.brandIds } } : {}) }, include: { offer: { select: { title: true } } }, orderBy: { createdAt: "desc" }, take: 100 }),
+      prisma.commerceRewardRedemption.findMany({ where: { userId: session.user.id, provider: "COMMERCE7", ...(request.nextUrl.searchParams.has("experienceSlug") || request.nextUrl.searchParams.has("campaignId") ? { brandId: { in: context.brandIds } } : {}) }, include: { offer: { select: { title: true, brandId: true, brand: { select: { name: true } } } } }, orderBy: { createdAt: "desc" }, take: 100 }),
       getUserSpendablePointBalance({ userId: session.user.id }),
     ]);
     // Exclusive offers stay listed only while their synchronized product still matches the frozen Customer Tag. No tag or
@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
     }
     return NextResponse.json({ data: { viewerState: "READY", offers: data, claims: claims.map((claim) => {
       const connection = claimConnections.find((row) => row.id === claim.connectionId && row.brandId === claim.brandId && row.externalAccountId === claim.externalAccountId);
-      return { ...serializeCommerce7Claim(claim), title: claim.offer.title, storefrontUrl: storefrontUrl(connection?.storefrontUrl ?? null) };
+      return { ...serializeCommerce7Claim(claim), title: claim.offer.title, brandName: commerce7ClaimBrandName(claim, claim.offer), storefrontUrl: storefrontUrl(connection?.storefrontUrl ?? null) };
     }), points } });
   } catch (error) { return rewardErrorResponse(error); }
 }

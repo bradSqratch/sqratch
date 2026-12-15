@@ -327,8 +327,8 @@ export async function createAnalyticsEvent(options: {
   sessionId?: string | null;
   pagePath?: string | null;
   data?: Record<string, unknown>;
-}) {
-  await prisma.analyticsEvent.create({
+}, db: typeof prisma | Prisma.TransactionClient = prisma) {
+  await db.analyticsEvent.create({
     data: {
       name: options.name,
       brandId: options.brandId || undefined,

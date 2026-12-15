@@ -47,7 +47,7 @@ async function getAdminCards() {
   };
 }
 
-async function getBrandAdminCards(userId: string) {
+async function getBrandAdminCards(userId: string, expectedBrandId: string | null) {
   const recentWindow = getStartOfLastDays(7);
 
   const active = await resolveActiveBrandContext({
@@ -60,6 +60,17 @@ async function getBrandAdminCards(userId: string) {
     return {
       selectionRequired: true,
       brands: active.brands,
+    };
+  }
+
+  // The brand is always the one resolved above from the user's memberships. The page may say
+  // which brand it is showing, but only so a changed active brand is reported instead of
+  // answered: it never selects the brand the numbers are computed for.
+  if (expectedBrandId && expectedBrandId !== brand?.id) {
+    return {
+      brandContextMismatch: true,
+      expectedBrandId,
+      activeBrand: brand ? { id: brand.id, name: brand.name } : null,
     };
   }
 
@@ -145,6 +156,7 @@ async function getBrandAdminCards(userId: string) {
     productSyncStatus,
     commerce,
     recentScans,
+    activeBrand: { id: brand.id, name: brand.name },
   };
 }
 
@@ -251,7 +263,21 @@ export async function GET(request: Request) {
     }
 
     if (role === "BRAND_ADMIN") {
-      const cards = await getBrandAdminCards(userId);
+      const cards = await getBrandAdminCards(
+        userId,
+        request.headers.get("x-sqratch-expected-brand")?.trim() || null,
+      );
+      if ("brandContextMismatch" in cards && cards.brandContextMismatch) {
+        return NextResponse.json(
+          {
+            code: "BRAND_CONTEXT_MISMATCH",
+            error: "The active brand changed. Reload the dashboard.",
+            expectedBrandId: cards.expectedBrandId,
+            activeBrand: cards.activeBrand,
+          },
+          { status: 409 },
+        );
+      }
       if ("selectionRequired" in cards && cards.selectionRequired) {
         return NextResponse.json(
           {

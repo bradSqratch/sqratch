@@ -8,7 +8,7 @@ import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { formatMoneyDisplay } from "@/lib/commerce/money";
 import { ORDER_ATTRIBUTION_LABELS, classifyOrderAttribution } from "@/lib/commerce/order-attribution";
-import { sanitizeOrderListReturnQuery } from "@/lib/commerce/order-list-view";
+import { describeOrderStore, sanitizeOrderListReturnQuery } from "@/lib/commerce/order-list-view";
 
 type CommerceProvider = "SHOPIFY" | "COMMERCE7";
 
@@ -160,8 +160,11 @@ export function OrderDetailClient({ orderId }: { orderId: string }) {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-sm text-copy-60">
-                  {PROVIDER_LABELS[order.provider]} — {order.connectionDisplayName} (
-                  {order.connectionExternalAccountId})
+                  {describeOrderStore({
+                    providerLabel: PROVIDER_LABELS[order.provider] ?? order.provider,
+                    connectionDisplayName: order.connectionDisplayName,
+                    connectionExternalAccountId: order.connectionExternalAccountId,
+                  })}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import CommonNavbar from "@/components/commonNavbar";
 
@@ -24,6 +24,35 @@ export default function QRLandingPage() {
   const [error, setError] = useState<string | null>(null);
   const [stopped, setStopped] = useState(false);
   const [uncertain, setUncertain] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checkedNotConfirmed, setCheckedNotConfirmed] = useState(false);
+
+  // Read-only: asks whether THIS browser's own scan of THIS code took effect. It never repeats the
+  // scan, so it cannot redeem, reward or record anything twice.
+  const checkScanStatus = useCallback(async (): Promise<boolean> => {
+    try {
+      const response = await fetch(
+        `/api/public/scan/status?qrCodeData=${encodeURIComponent(qrCodeData)}`,
+        { credentials: "include", cache: "no-store" },
+      );
+      const body = (await response.json()) as { data?: { confirmed?: boolean; campaignSlug?: string } };
+      if (response.ok && body.data?.confirmed === true && body.data.campaignSlug) {
+        router.replace(`/c/${body.data.campaignSlug}`);
+        return true;
+      }
+    } catch {
+      // Still unknown: keep the uncertain screen.
+    }
+    return false;
+  }, [qrCodeData, router]);
+
+  const recheck = useCallback(async () => {
+    setChecking(true);
+    setCheckedNotConfirmed(false);
+    const confirmed = await checkScanStatus();
+    if (!confirmed) setCheckedNotConfirmed(true);
+    setChecking(false);
+  }, [checkScanStatus]);
 
   useEffect(() => {
     const run = async () => {
@@ -71,6 +100,8 @@ export default function QRLandingPage() {
       } catch (error) {
         if (error instanceof UncertainScanError) {
           setUncertain(true);
+          // One automatic read-only check: if the scan did take effect, continue as if it had answered.
+          if (await checkScanStatus()) return;
         }
         setError(
           error instanceof Error
@@ -83,7 +114,7 @@ export default function QRLandingPage() {
     if (qrCodeData) {
       run();
     }
-  }, [qrCodeData, router]);
+  }, [qrCodeData, router, checkScanStatus]);
 
   return (
     <div className="relative min-h-screen bg-page text-ink overflow-hidden">
@@ -152,7 +183,20 @@ export default function QRLandingPage() {
                 >
                   {UNCERTAIN_SCAN_COPY}
                 </p>
+                {checkedNotConfirmed ? (
+                  <p role="status" className="text-left text-sm text-copy-70">
+                    We still can&apos;t find a scan for this code on this device. Check your dashboard before scanning again.
+                  </p>
+                ) : null}
                 <div className="flex flex-wrap justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void recheck()}
+                    disabled={checking}
+                    className="inline-flex rounded-full border border-edge/15 bg-inset/20 px-6 py-3 text-ink transition hover:bg-inset/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
+                  >
+                    {checking ? "Checking..." : "Check again"}
+                  </button>
                   <Link
                     href="/dashboard"
                     className="inline-flex rounded-full border border-edge bg-primary px-6 py-3 text-primary-foreground transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"

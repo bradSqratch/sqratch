@@ -102,6 +102,11 @@ export async function GET(request: NextRequest) {
             title: true,
             description: true,
             videoSource: true,
+            participationPolicy: true,
+            // One aggregated relation count for the whole page: no per-course query.
+            _count: {
+              select: { campaignProducts: { where: { isActive: true } } },
+            },
           },
         },
       },
@@ -110,7 +115,13 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       data: {
         experience,
-        courses,
+        courses: courses.map((course) => ({
+          ...course,
+          lessons: course.lessons.map(({ _count, ...lesson }) => ({
+            ...lesson,
+            productCount: _count.campaignProducts,
+          })),
+        })),
       },
     });
   } catch (error) {

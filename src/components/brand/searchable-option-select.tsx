@@ -133,8 +133,8 @@ export function SearchableOptionSelect({
   }
 
   return (
-    <div ref={rootRef} className="relative flex items-center gap-3 text-sm text-copy-70">
-      <span id={`${listId}-label`}>{label}</span>
+    <div ref={rootRef} className="relative flex w-full min-w-0 items-center gap-3 text-sm text-copy-70 sm:w-auto">
+      <span id={`${listId}-label`} className="shrink-0">{label}</span>
       <button
         type="button"
         ref={triggerRef}
@@ -144,7 +144,7 @@ export function SearchableOptionSelect({
         onKeyDown={(event) => {
           if (event.key === "Escape") close();
         }}
-        className="relative h-9 min-w-[220px] max-w-[280px] truncate rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-left text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        className="relative h-9 min-w-0 flex-1 truncate rounded-lg sm:min-w-[220px] sm:max-w-[280px] sm:flex-none border border-edge/15 bg-inset/20 pl-3 pr-9 text-left text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
       >
         {value ? value.name : allLabel}
         <svg
@@ -160,7 +160,7 @@ export function SearchableOptionSelect({
       </button>
       {open ? (
         <div
-          className="absolute left-0 top-11 z-30 w-[min(320px,calc(100vw-2rem))] rounded-xl border border-edge/20 bg-card p-3 shadow-xl dark:bg-[#050814]"
+          className="absolute left-0 top-11 z-30 w-full sm:w-[min(320px,calc(100vw-2rem))] rounded-xl border border-edge/20 bg-card p-3 shadow-xl dark:bg-[#050814]"
           role="group"
           aria-label={`${label} choices`}
           onKeyDown={(event) => {

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
@@ -68,4 +69,14 @@ describe("reconcileCampaignDrafts", () => {
     const next = reconcileCampaignDrafts(null, {}, [a, b]);
     assert.deepEqual(next, { a: toCampaignDraft(a), b: toCampaignDraft(b) });
   });
+});
+
+
+test("the campaign creation text fields have explicit accessible names", () => {
+  const page = readFileSync("src/app/(withSidebar)/dashboard/admin/campaigns/page.tsx", "utf8");
+  for (const field of ["name", "slug", "description"]) {
+    const id = `admin-create-campaign-${field}`;
+    assert.match(page, new RegExp(`<label htmlFor="${id}"[^>]+>${field}</label>`, "i"));
+    assert.match(page, new RegExp(`<(Input|Textarea)\\s+id="${id}"`));
+  }
 });

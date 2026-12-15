@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import { ExternalLink } from "lucide-react";
 import {
   ErrorView,
   ExperienceShell,
@@ -216,9 +217,9 @@ export function ExperienceShopClient({
   const renderProduct = (product: (typeof products)[number]) => (
               <PageCard
                 key={product.id}
-                className="flex flex-col justify-between overflow-hidden"
+                className="flex min-w-0 flex-col justify-between overflow-hidden"
               >
-                <div>
+                <div className="flex h-full flex-col">
                   <div className="overflow-hidden rounded-3xl border border-edge/10">
                     {product.imageUrl && !failedImageIds.has(product.id) ? (
                       <Image
@@ -252,29 +253,35 @@ export function ExperienceShopClient({
                     )}
                   </div>
 
-                  <div className="mt-5 flex flex-1 flex-col">
-                    <h3 className="mt-1 text-xl font-semibold text-brand">
+                  <div className="mt-4 flex min-w-0 flex-1 flex-col sm:mt-5">
+                    <h3 className="break-words text-lg font-semibold leading-snug text-brand">
                       {product.title}
                     </h3>
+                    <p className="mt-1 text-sm font-medium text-ink">
+                      {product.priceText || "See price in store"}
+                    </p>
                     {product.description && (
-                      <p className="mt-2 text-sm leading-6 text-copy-65">
+                      <p className="mt-2 line-clamp-3 break-words text-sm leading-6 text-copy-65">
                         {product.description}
                       </p>
                     )}
-                    <p className="mt-2 text-sm text-copy-55">
-                      {product.priceText || "See price in store"}
-                    </p>
 
-                    <div className="mt-6">
+                    <div className="mt-auto pt-5">
                       <Button
                         type="button"
                         onClick={() => handleOpenProduct(product)}
                         disabled={clickingId === product.id}
                         className="w-full rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
                       >
-                        {clickingId === product.id
-                          ? "Opening..."
-                          : "View product"}
+                        {clickingId === product.id ? (
+                          "Opening..."
+                        ) : (
+                          <>
+                            View product
+                            <ExternalLink aria-hidden="true" className="size-4" />
+                            <span className="sr-only">(opens in a new tab)</span>
+                          </>
+                        )}
                       </Button>
                     </div>
                   </div>
@@ -287,29 +294,12 @@ export function ExperienceShopClient({
       experience={data}
       activeTab="shop"
       actions={
-        <div className="rounded-3xl border border-edge/10 bg-inset/20 p-5">
-          <p className="text-sm text-copy-55">Shop items loaded</p>
-          <p className="mt-2 text-3xl font-semibold">{products.length}</p>
-          <p className="mt-2 text-sm text-copy-55">
-            Opens the merchant storefront in a new tab.
-          </p>
-        </div>
+        <p className="text-sm leading-6 text-copy-65">
+          Products open the merchant storefront in a new tab.
+        </p>
       }
     >
       <div className="space-y-6">
-        {shopMeta && (
-          <PageCard>
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-              <div>
-                <h2 className="text-2xl font-semibold text-brand">Shop</h2>
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-copy-70">
-                  Products from this experience and its brands.
-                </p>
-              </div>
-            </div>
-          </PageCard>
-        )}
-
         {shopLoading || !shopSettled ? (
           <PageCard>
             <p role="status" className="text-sm text-copy-65">Loading products...</p>
@@ -330,26 +320,12 @@ export function ExperienceShopClient({
               </Button>
             </div>
           </PageCard>
-        ) : !shopMeta ? (
-          <PageCard>
-            <div className="space-y-3">
-              <h2 className="text-2xl font-semibold text-brand">Shop</h2>
-              <p className="max-w-2xl text-sm leading-6 text-copy-70">
-                No products have been linked to this experience yet.
-              </p>
-            </div>
-          </PageCard>
         ) : (
           <>
             {products.length === 0 ? (
-              <PageCard>
-                <div className="space-y-3">
-                  <h2 className="text-2xl font-semibold text-brand">Shop</h2>
-                  <p className="max-w-2xl text-sm leading-6 text-copy-70">
-                    No products have been linked to this experience yet.
-                  </p>
-                </div>
-              </PageCard>
+              <p className="rounded-2xl border border-dashed border-edge/15 bg-inset/20 p-5 text-sm text-copy-65">
+                No products have been linked to this experience yet.
+              </p>
             ) : (
               <>
               {grouped.featured.map((group, index) => (
@@ -357,7 +333,7 @@ export function ExperienceShopClient({
                   <h2 className="text-xl font-semibold text-brand">
                     {grouped.featured.length > 1 && group.campaign ? group.campaign : "Featured"}
                   </h2>
-                  <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">{group.items.map(renderProduct)}</div>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">{group.items.map(renderProduct)}</div>
                 </section>
               ))}
               {grouped.more.length > 0 ? (
@@ -365,7 +341,7 @@ export function ExperienceShopClient({
                   {grouped.featured.length > 0 ? (
                     <h2 className="text-xl font-semibold text-brand">More from the brand</h2>
                   ) : null}
-                  <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">{grouped.more.map(renderProduct)}</div>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">{grouped.more.map(renderProduct)}</div>
                 </section>
               ) : null}
 
@@ -402,11 +378,11 @@ export function ExperienceShopClient({
           className="rounded-lg border border-edge/10 bg-inset/10"
         >
           <CollapsibleTrigger className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm">
-            <span>
+            <span className="min-w-0">
               <span className="font-medium">Use your points</span>
               <span className="text-copy-65"> &middot; rewards you can claim</span>
             </span>
-            <span className="text-xs text-copy-65">{rewardsOpen ? "Hide" : "Show"}</span>
+            <span className="shrink-0 text-xs text-copy-65">{rewardsOpen ? "Hide" : "Show"}</span>
           </CollapsibleTrigger>
           <CollapsibleContent>
             {rewardsOpen ? (

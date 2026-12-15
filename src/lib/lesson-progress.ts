@@ -27,6 +27,17 @@ function ownerWhere(owner: LessonProgressOwner, lessonId: string) {
     : { sessionId: owner.sessionId, lessonId };
 }
 
+/** Serialize checkpoint video-end events for one member/lesson or guest session. */
+export async function lockPlaybackAnalytics(tx: Prisma.TransactionClient, owner: LessonProgressOwner, lessonId: string) {
+  if ("userId" in owner) {
+    const { userId } = owner;
+    await tx.$queryRaw`SELECT id FROM "LessonProgress" WHERE "userId" = ${userId} AND "lessonId" = ${lessonId} FOR UPDATE`;
+  } else {
+    const { sessionId } = owner;
+    await tx.$queryRaw`SELECT id FROM "UserSession" WHERE id = ${sessionId} FOR UPDATE`;
+  }
+}
+
 /**
  * Raise-only progress write.
  *

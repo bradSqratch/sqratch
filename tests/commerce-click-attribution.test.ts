@@ -1760,6 +1760,16 @@ describe("Phase 10 write-once durability: no code path rewrites surface or attri
           checked = checked.split(statement).join("");
         }
       }
+      if (relative === "src/lib/lesson-progress.ts") {
+        // Serialize video-end analytics on the persisted progress owner, never on a whole table.
+        for (const statement of [
+          'tx.$queryRaw`SELECT id FROM "LessonProgress" WHERE "userId" = ${userId} AND "lessonId" = ${lessonId} FOR UPDATE`',
+          'tx.$queryRaw`SELECT id FROM "UserSession" WHERE id = ${sessionId} FOR UPDATE`',
+        ]) {
+          assert.equal(checked.split(statement).length, 2, `missing or duplicate playback analytics lock: ${statement}`);
+          checked = checked.replace(statement, "");
+        }
+      }
       if (relative === "src/lib/learning-awards.ts") {
         // Exact row locks only: the lesson, shared by awards and exclusive for publish/switch, taken before anything else.
         for (const statement of [

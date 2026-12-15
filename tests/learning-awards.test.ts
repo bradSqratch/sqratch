@@ -119,12 +119,13 @@ test("route guards: creator routes need a creator, admin routes need an admin, l
 
 test("the progress route skips rewards for CHECKPOINT lessons but still saves progress and analytics", () => {
   const route = read("src/app/api/progress/lesson/route.ts");
-  assert.match(route, /lesson\.participationPolicy === "LEGACY_SELF_REPORTED"/);
   // Watching a checkpoint lesson saves the position but never marks it completed.
-  assert.match(route, /isCompleted: isCompleted && lesson\.participationPolicy === "LEGACY_SELF_REPORTED"/);
-  const guarded = route.slice(route.indexOf('lesson.participationPolicy === "LEGACY_SELF_REPORTED"'), route.indexOf("const normalizedEventName"));
+  assert.match(route, /isCompleted: isCompleted && currentLesson\.participationPolicy === "LEGACY_SELF_REPORTED"/);
+  const guarded = route.slice(route.indexOf('saved.policy === "LEGACY_SELF_REPORTED"'), route.indexOf("const normalizedEventName"));
+  assert.match(guarded, /await settleLessonAward/);
   assert.doesNotMatch(guarded, /raiseLessonProgress|createAnalyticsEvent/);
-  assert.ok(route.indexOf("raiseLessonProgress(") < route.indexOf('lesson.participationPolicy === "LEGACY_SELF_REPORTED"'));
+  assert.ok(route.indexOf("await lockLessonShared(") < route.indexOf("const currentLesson"));
+  assert.ok(route.indexOf("await raiseLessonProgress(") < route.indexOf('saved.policy === "LEGACY_SELF_REPORTED"'));
   assert.match(route, /createAnalyticsEvent\(/);
 });
 

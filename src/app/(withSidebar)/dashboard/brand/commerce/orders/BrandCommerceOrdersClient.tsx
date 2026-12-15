@@ -2,6 +2,7 @@
 
 import { buildUrlFilterQuery } from "@/hooks/use-url-filters";
 import {
+  buildStoreLabels,
   describeOrderRowDates,
   listActiveSecondaryFilters,
   sanitizeOrderListReturnQuery,
@@ -1193,11 +1194,8 @@ function OrderExplorer({
   const { sort: appliedSort, ...appliedFilters } = applied;
   const filtersAreActive = Object.values(appliedFilters).some((value) => value !== "");
   // Store names per connection, shown on each row only when there is more than one store to tell apart.
-  const storeNames = new Map<string, string>(
-    connections.length > 1
-      ? connections.map((c) => [c.connectionId, c.displayName || c.externalAccountId] as [string, string])
-      : [],
-  );
+  const allStoreLabels = buildStoreLabels(connections);
+  const storeNames = connections.length > 1 ? allStoreLabels : new Map<string, string>();
   // The view a row's detail page returns to. Order numbers never travel; see the sanitizer.
   const returnQuery = sanitizeOrderListReturnQuery(
     buildUrlFilterQuery(
@@ -1241,7 +1239,7 @@ function OrderExplorer({
                 <option value="">All stores</option>
                 {connections.map((connection) => (
                   <option key={connection.connectionId} value={connection.connectionId}>
-                    {PROVIDER_LABELS[connection.provider]} — {connection.displayName || connection.externalAccountId}
+                    {PROVIDER_LABELS[connection.provider]} — {allStoreLabels.get(connection.connectionId)}
                   </option>
                 ))}
               </select>

@@ -193,17 +193,17 @@ export default function AdminApprovalsPage() {
           <Tabs defaultValue="creator" className="space-y-5">
             <TabsList
               variant="line"
-              className="rounded-full border border-edge/10 bg-glass-6 p-1"
+              className="h-auto w-full rounded-full border border-edge/10 bg-glass-6 p-1 sm:w-fit"
             >
               <TabsTrigger
                 value="creator"
-                className="rounded-full px-5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+                className="min-w-0 whitespace-normal rounded-full px-3 py-1.5 text-center leading-tight sm:px-5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
               >
                 Creator Applications ({creatorCount})
               </TabsTrigger>
               <TabsTrigger
                 value="brand"
-                className="rounded-full px-5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+                className="min-w-0 whitespace-normal rounded-full px-3 py-1.5 text-center leading-tight sm:px-5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
               >
                 Brand Applications ({brandCount})
               </TabsTrigger>

@@ -86,7 +86,7 @@ class RollbackWithOutcome extends Error {
 // ---------------------------------------------------------------------------
 
 /** Shared: settlements run concurrently with each other but not with a switch. */
-async function lockLessonShared(tx: Tx, input: { lessonId: string }) {
+export async function lockLessonShared(tx: Tx, input: { lessonId: string }) {
   await tx.$queryRaw`SELECT id FROM "Lesson" WHERE id = ${input.lessonId} FOR SHARE`;
 }
 

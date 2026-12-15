@@ -8,6 +8,13 @@ import Link from "next/link";
 import { learnerHomeSections } from "@/lib/learner-home-view";
 import { formatDuration } from "@/lib/format-duration";
 import { useLatestRequest } from "@/hooks/use-latest-request";
+import { BrandSelector } from "@/components/brand/brand-selector";
+import {
+  expectedBrandHeaders,
+  isBrandContextMismatch,
+  readSummaryBrand,
+  reconcileSummaryBrand,
+} from "@/lib/dashboard-brand-view";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import Papa from "papaparse";
@@ -231,6 +238,8 @@ export default function DashboardPage() {
   const beginStatsRequest = useLatestRequest();
   const beginSummaryRequest = useLatestRequest();
   const pendingRefreshes = useRef(0);
+  // The brand the numbers on screen were computed for (Brand Admin only).
+  const displayedBrandIdRef = useRef<string | null>(null);
 
   const role = session?.user?.role as Role | undefined;
 
@@ -262,10 +271,20 @@ export default function DashboardPage() {
     try {
       const res = await axios.get<{ data: DashboardSummary }>(
         "/api/me/dashboard-summary",
-        { signal: request.signal },
+        { signal: request.signal, headers: expectedBrandHeaders(displayedBrandIdRef.current) },
       );
       if (!request.isCurrent()) return;
-      setSummary(res.data.data);
+      const incoming = res.data.data;
+      const incomingBrand = readSummaryBrand(incoming);
+      if (
+        reconcileSummaryBrand(displayedBrandIdRef.current, incomingBrand?.id ?? null) === "switched"
+      ) {
+        // The summary is replaced whole, never merged: nothing from the previous brand survives.
+        setErrorMsg(null);
+      }
+      displayedBrandIdRef.current = incomingBrand?.id ?? null;
+      setActiveBrandRequired(false);
+      setSummary(incoming);
       setAllExperiences(null);
     } catch (err) {
       if (axios.isCancel(err) || !request.isCurrent()) return;
@@ -274,9 +293,27 @@ export default function DashboardPage() {
         : undefined;
       if (
         axios.isAxiosError(err) &&
+        isBrandContextMismatch(err.response?.status, responseData)
+      ) {
+        // The active brand changed (for example in another tab): show a loading state, never
+        // the previous brand's numbers, then load the summary for the brand that is now active.
+        displayedBrandIdRef.current = null;
+        setSummary(null);
+        setLoading(true);
+        try {
+          await fetchSummary();
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+      if (
+        axios.isAxiosError(err) &&
         err.response?.status === 409 &&
         responseData?.code === "ACTIVE_BRAND_REQUIRED"
       ) {
+        displayedBrandIdRef.current = null;
+        setSummary(null);
         setActiveBrandRequired(true);
         return;
       }
@@ -443,6 +480,9 @@ export default function DashboardPage() {
         <Card className="w-full max-w-lg rounded-3xl border border-edge/10 bg-glass-5 backdrop-blur-xl">
           <CardContent className="space-y-5 p-8 text-center">
             <h1 className="text-2xl font-semibold">Select an active brand</h1>
+            <div className="text-left">
+              <BrandSelector />
+            </div>
             <p className="text-sm leading-6 text-copy-65">
               Choose which brand you want to manage before loading brand dashboard data.
             </p>
@@ -611,10 +651,22 @@ export default function DashboardPage() {
   // BRAND_ADMIN / CREATOR / USER unified pages
   // --------------------
   if (summary) {
+    const summaryBrand = summary.role === "BRAND_ADMIN" ? readSummaryBrand(summary) : null;
     return (
       <div className="min-h-screen p-8 space-y-8 text-ink">
+        {summary.role === "BRAND_ADMIN" ? (
+          // Keyed by the brand on screen, so the selector re-reads the active brand whenever it changes.
+          <BrandSelector key={summaryBrand?.id ?? "no-brand"} />
+        ) : null}
         <div className="flex items-center justify-between">
-          <h1 className="text-3xl font-semibold">Dashboard</h1>
+          <div className="min-w-0 space-y-1">
+            <h1 className="text-3xl font-semibold">Dashboard</h1>
+            {summaryBrand?.name ? (
+              <p className="break-words text-sm text-copy-65">
+                Showing {summaryBrand.name}
+              </p>
+            ) : null}
+          </div>
           <div className="flex items-center gap-3">
             {refreshing ? (
               <span role="status" className="text-sm text-copy-65">

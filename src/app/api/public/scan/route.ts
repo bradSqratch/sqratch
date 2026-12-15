@@ -61,8 +61,13 @@ export async function scanImpl(request: NextRequest, deps: AuthResolvers) {
     }
 
     const rawSessionId = request.cookies.get(COOKIE_NAME)?.value || null;
-    const sessionId = isValidSessionId(rawSessionId) ? rawSessionId : null;
     const userId = session?.user?.id || null;
+    const existingSession = isValidSessionId(rawSessionId)
+      ? await tx.userSession.findUnique({ where: { id: rawSessionId }, select: { id: true, userId: true } })
+      : null;
+    let sessionId = isValidSessionId(rawSessionId) && (!existingSession?.userId || existingSession.userId === userId)
+      ? rawSessionId
+      : null;
     const userEmail = session?.user?.email || null;
     const brandId = qr.campaign.brandId || null;
     const isRedeemed = qr.status === "USED";
@@ -110,22 +115,15 @@ export async function scanImpl(request: NextRequest, deps: AuthResolvers) {
     }
 
     if (sessionId) {
-      await tx.userSession.upsert({
-        where: { id: sessionId },
-        update: {
-          lastSeenAt: new Date(),
-          campaignId: qr.campaign.id,
-          qrCodeId: qr.id,
-          userId: userId || undefined,
-        },
-        create: {
-          id: sessionId,
-          anonKey: sessionId,
-          campaignId: qr.campaign.id,
-          qrCodeId: qr.id,
-          userId: userId || undefined,
-        },
+      if (!existingSession) {
+        // Legacy callers may arrive with a valid cookie before initializing the session.
+        await tx.userSession.createMany({ data: [{ id: sessionId, anonKey: sessionId, userId }], skipDuplicates: true });
+      }
+      const updated = await tx.userSession.updateMany({
+        where: { id: sessionId, OR: [{ userId: null }, { userId }] },
+        data: { lastSeenAt: new Date(), campaignId: qr.campaign.id, qrCodeId: qr.id },
       });
+      if (!updated.count) sessionId = null;
     }
 
     if (isRedeemed) {

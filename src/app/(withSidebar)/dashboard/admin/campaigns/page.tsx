@@ -247,8 +247,9 @@ export default function AdminCampaignsPage() {
               </select>
             </div>
             <div className="space-y-2">
-              <label className="text-sm text-copy-70">Name</label>
+              <label htmlFor="admin-create-campaign-name" className="text-sm text-copy-70">Name</label>
               <Input
+                id="admin-create-campaign-name"
                 value={createForm.name}
                 onChange={(event) => {
                   const name = event.target.value;
@@ -264,8 +265,9 @@ export default function AdminCampaignsPage() {
               />
             </div>
             <div className="space-y-2">
-              <label className="text-sm text-copy-70">Slug</label>
+              <label htmlFor="admin-create-campaign-slug" className="text-sm text-copy-70">Slug</label>
               <Input
+                id="admin-create-campaign-slug"
                 value={createForm.slug}
                 onChange={(event) => {
                   setCreateSlugTouched(true);
@@ -280,8 +282,9 @@ export default function AdminCampaignsPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm text-copy-70">Description</label>
+            <label htmlFor="admin-create-campaign-description" className="text-sm text-copy-70">Description</label>
             <Textarea
+              id="admin-create-campaign-description"
               value={createForm.description}
               onChange={(event) =>
                 setCreateForm((current) => ({

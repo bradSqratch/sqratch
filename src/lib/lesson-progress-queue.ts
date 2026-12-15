@@ -15,9 +15,13 @@
  *  - hiding the page sends pending completions with `flush`, but a recoverable failure there only
  *    defers the completion: `resume` (page visible again) puts it back in the queue. Giving up
  *    happens only after the bounded retries are used, and `retry` then re-queues it by hand;
- *  - a save is tied to the viewer key it was requested under and is dropped, never sent, if the
- *    page's key has changed when it would be delivered. The key is only as precise as the caller
- *    makes it (the lesson player distinguishes guest from signed-in, not individual accounts).
+ *  - a save is tied to the viewer key it was requested under (the player passes the server-issued
+ *    viewer tag, which identifies the individual member or guest session). It is never sent under
+ *    a different viewer: if the page's key changed, or the server answers that the viewer changed
+ *    (`LessonSaveViewerChangedError`), the save is HELD, not dropped and not retried on a timer.
+ *    Every other queued save of that viewer is held with it and new ones are not sent, until the
+ *    viewer retries by hand. A retry still carries the original key, so the server accepts it only
+ *    if the original viewer is back; under another account it is refused again and never replayed.
  *
  * Items carry their own lesson id, so a save for a lesson the viewer has already left is still
  * delivered; the listener decides whether the result is still relevant.
@@ -46,14 +50,19 @@ export class LessonSaveTimeoutError extends Error {
   }
 }
 
-/** Raised when a queued save would be delivered under a different viewer; never retried. */
+/** Raised when a queued save would be (or was) delivered under a different viewer; never retried. */
 export class LessonSaveViewerChangedError extends Error {
   readonly status = 409;
-  constructor() {
-    super("The viewer changed before this progress could be saved.");
+  readonly viewerChanged = true;
+  constructor(message = "The viewer changed before this progress could be saved.") {
+    super(message);
     this.name = "LessonSaveViewerChangedError";
   }
 }
+
+export const isViewerChangedError = (error: unknown): error is LessonSaveViewerChangedError =>
+  error instanceof LessonSaveViewerChangedError ||
+  (typeof error === "object" && error !== null && (error as { viewerChanged?: unknown }).viewerChanged === true);
 
 export type LessonProgressSaverDeps<R> = {
   /** `signal` aborts when the request times out. */
@@ -81,7 +90,8 @@ export function createLessonProgressSaver<R>(deps: LessonProgressSaverDeps<R>) {
   const retriesFor = (kind: LessonSaveKind) =>
     kind === "completed" ? backoff.length : kind === "started" ? Math.max(0, backoff.length - 1) : 0;
 
-  const keyOf = (item: Pick<LessonSaveItem, "lessonId" | "kind">) => `${item.kind}:${item.lessonId}`;
+  const keyOf = (item: Pick<LessonSaveItem, "lessonId" | "kind" | "viewerKey">) =>
+    `${item.viewerKey ?? ""}:${item.kind}:${item.lessonId}`;
   const pending = new Map<string, Queued>();
   // Saves waiting out a retry delay; kept here so `flush` can send them when the page is leaving.
   const waiting = new Map<string, Queued>();
@@ -89,6 +99,8 @@ export function createLessonProgressSaver<R>(deps: LessonProgressSaverDeps<R>) {
   const deferred = new Map<string, Queued>();
   // Saves that used every retry; kept so the viewer can retry by hand.
   const failed = new Map<string, Queued>();
+  // Viewer keys whose saves are held because the viewer changed. Cleared per viewer by `retry`.
+  const blockedViewers = new Set<string>();
   // Completion and started saves that are pending, in flight, waiting or deferred. Maps the key to
   // the delivery that owns it, so a late reply from a superseded delivery cannot clear a newer one.
   const reserved = new Map<string, number>();
@@ -110,12 +122,35 @@ export function createLessonProgressSaver<R>(deps: LessonProgressSaverDeps<R>) {
     return null;
   }
 
-  /** True (and the save is dropped with a give-up) when a different viewer is now on the page. */
-  function dropIfViewerChanged(item: Queued): boolean {
-    if (!item.viewerKey || !deps.getViewerKey) return false;
-    if (deps.getViewerKey() === item.viewerKey) return false;
-    release(item);
-    deps.onGiveUp?.(item, new LessonSaveViewerChangedError());
+  /**
+   * The viewer changed. Hold this save (completions and starts stay retryable by hand, progress is
+   * dropped because the next tick would replace it), and hold every other save of the same viewer.
+   */
+  function holdForViewerChange(item: Queued, error: unknown) {
+    const viewerKey = item.viewerKey;
+    const hold = (queued: Queued, report: boolean) => {
+      release(queued);
+      if (queued.kind !== "progress") failed.set(keyOf(queued), queued);
+      if (report) deps.onGiveUp?.(queued, error);
+    };
+    hold(item, true);
+    if (!viewerKey) return;
+    blockedViewers.add(viewerKey);
+    for (const map of [pending, waiting, deferred]) {
+      for (const [key, other] of [...map.entries()]) {
+        if (other.viewerKey !== viewerKey) continue;
+        map.delete(key);
+        hold(other, true);
+      }
+    }
+  }
+
+  /** True (and the save is held) when a different viewer is now on the page, or this viewer is held. */
+  function holdIfViewerChanged(item: Queued): boolean {
+    if (!item.viewerKey) return false;
+    const changed = deps.getViewerKey ? deps.getViewerKey() !== item.viewerKey : false;
+    if (!changed && !blockedViewers.has(item.viewerKey)) return false;
+    holdForViewerChange(item, new LessonSaveViewerChangedError());
     return true;
   }
 
@@ -170,7 +205,7 @@ export function createLessonProgressSaver<R>(deps: LessonProgressSaverDeps<R>) {
     const item = nextPending();
     if (!item) return;
     pending.delete(keyOf(item));
-    if (dropIfViewerChanged(item)) {
+    if (holdIfViewerChanged(item)) {
       pump();
       return;
     }
@@ -186,6 +221,10 @@ export function createLessonProgressSaver<R>(deps: LessonProgressSaverDeps<R>) {
         (error: unknown) => {
           inFlight = null;
           if (!isCurrent(item)) return;
+          if (isViewerChangedError(error)) {
+            holdForViewerChange(item, error);
+            return;
+          }
           const retryIndex = item.attempts; // number of retries already used
           if (deps.isRetryable(error) && retryIndex < retriesFor(item.kind)) {
             const retry: Queued = { ...item, attempts: item.attempts + 1 };
@@ -216,6 +255,13 @@ export function createLessonProgressSaver<R>(deps: LessonProgressSaverDeps<R>) {
     enqueue(item: LessonSaveItem): boolean {
       const key = keyOf(item);
       const deliveryId = nextDeliveryId++;
+      if (item.viewerKey && blockedViewers.has(item.viewerKey)) {
+        // The viewer changed: keep the work so the original viewer can retry it, but send nothing.
+        if (item.kind === "progress") return false;
+        if (reserved.has(key) || failed.has(key)) return false;
+        failed.set(key, { ...item, attempts: 0, deliveryId });
+        return false;
+      }
       if (item.kind !== "progress") {
         if (reserved.has(key)) return false;
         reserved.set(key, deliveryId);
@@ -246,7 +292,7 @@ export function createLessonProgressSaver<R>(deps: LessonProgressSaverDeps<R>) {
         pending.delete(key);
         waiting.delete(key);
         deferred.delete(key);
-        if (dropIfViewerChanged(item)) continue;
+        if (holdIfViewerChanged(item)) continue;
         attempt(item).then(
           (result) => {
             if (!isCurrent(item)) return;
@@ -255,6 +301,10 @@ export function createLessonProgressSaver<R>(deps: LessonProgressSaverDeps<R>) {
           },
           (error: unknown) => {
             if (!isCurrent(item)) return;
+            if (isViewerChangedError(error)) {
+              holdForViewerChange(item, error);
+              return;
+            }
             if (deps.isRetryable(error) && item.attempts < retriesFor(item.kind)) {
               const next = { ...item, attempts: item.attempts + 1 };
               if (pageVisible) {
@@ -287,14 +337,23 @@ export function createLessonProgressSaver<R>(deps: LessonProgressSaverDeps<R>) {
     },
     /** Re-queues a completion/started save that used every retry. False if there is none. */
     retry(lessonId: string, kind: Exclude<LessonSaveKind, "progress"> = "completed"): boolean {
-      const key = keyOf({ lessonId, kind });
+      const key = keyOf({ lessonId, kind, viewerKey: deps.getViewerKey?.() });
       const item = failed.get(key);
       if (!item || reserved.has(key)) return false;
       failed.delete(key);
+      // A manual retry is the viewer asking again: let the server decide whether this viewer is back.
+      if (item.viewerKey) blockedViewers.delete(item.viewerKey);
       const { attempts: _attempts, deliveryId: _deliveryId, ...fresh } = item;
       void _attempts;
       void _deliveryId;
       return api.enqueue(fresh);
+    },
+    /**
+     * Lets a viewer whose saves were held send again (the viewer tag they carry is still checked by
+     * the server). Used when only progress ticks were held and there is no completion to retry.
+     */
+    releaseViewer(viewerKey: string | undefined): void {
+      if (viewerKey) blockedViewers.delete(viewerKey);
     },
     /** Lessons whose completion could not be saved and can be retried by hand. */
     failures(): LessonSaveItem[] {
@@ -311,6 +370,7 @@ export function createLessonProgressSaver<R>(deps: LessonProgressSaverDeps<R>) {
         waiting: waiting.size,
         deferred: deferred.size,
         failed: failed.size,
+        blockedViewers: blockedViewers.size,
         inFlight: inFlight !== null,
         reserved: reserved.size,
       };

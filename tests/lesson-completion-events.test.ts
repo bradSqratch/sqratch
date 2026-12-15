@@ -57,8 +57,8 @@ describe("progress route: persistence, credit and events stay separate", () => {
   const route = readFileSync("src/app/api/progress/lesson/route.ts", "utf8");
 
   test("rewards are still gated on persisted completion of a self-reported lesson", () => {
-    assert.match(route, /progress\.isCompleted &&\s*!access\.isCreatorOwner &&\s*lesson\.participationPolicy === "LEGACY_SELF_REPORTED"/);
-    assert.match(route, /isCompleted: isCompleted && lesson\.participationPolicy === "LEGACY_SELF_REPORTED"/);
+    assert.match(route, /progress\.isCompleted &&\s*!access\.isCreatorOwner &&\s*saved\.policy === "LEGACY_SELF_REPORTED"/);
+    assert.match(route, /isCompleted: isCompleted && currentLesson\.participationPolicy === "LEGACY_SELF_REPORTED"/);
   });
   test("the event name comes from the once-only resolver and flags whether this request created the credit", () => {
     assert.match(route, /name: recordedName/);
@@ -67,11 +67,12 @@ describe("progress route: persistence, credit and events stay separate", () => {
   });
   test("a failed analytics write cannot undo or hide a stored save", () => {
     const eventBlock = route.slice(route.indexOf("await createAnalyticsEvent"));
-    assert.match(route.slice(route.indexOf("try {\n        await createAnalyticsEvent")), /catch \(analyticsError\)/);
+    assert.match(eventBlock, /try \{[\s\S]*await recordEvent\(prisma\);[\s\S]*catch \(analyticsError\)/);
     assert.ok(eventBlock.indexOf("catch (analyticsError)") < eventBlock.indexOf("NextResponse.json"));
   });
-  test("the checkpoint once-only check matches the learner by signed-in id or session", () => {
-    assert.match(route, /name: "lesson_completed",\s*lessonId: lesson\.id,\s*OR: \[\{ sessionId \}/);
+  test("checkpoint video ends are serialized and scoped to their own analytics viewer", () => {
+    assert.match(route, /userId \? \{ userId \} : \{ sessionId, userId: null \}/);
+    assert.match(route, /await lockPlaybackAnalytics\(tx,[\s\S]*await recordEvent\(tx\)/);
   });
 });
 
