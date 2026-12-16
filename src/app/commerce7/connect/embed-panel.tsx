@@ -71,32 +71,56 @@ export function Panel({
   );
 }
 
-/** Heading on the left, primary action on the right; wraps with the action directly under the heading. */
-export function PanelHeader({
+/**
+ * Heading and details, with an optional primary action.
+ *
+ * With an action, wide frames get two columns: the content on the left and the
+ * action centred in the whole right-hand column. Narrow frames stack, and the
+ * DOM order (heading, action, details) keeps the action above the long text.
+ */
+export function PanelLayout({
   title,
   subtitle,
   action,
   indicator,
+  children,
 }: {
   title: string;
   subtitle?: ReactNode;
   action?: ReactNode;
   indicator?: ReactNode;
+  children?: ReactNode;
 }) {
+  const heading = (
+    <>
+      <h1 className="flex items-center gap-2 text-base font-semibold leading-tight">
+        {indicator}
+        <span className="min-w-0 break-words">{title}</span>
+      </h1>
+      {subtitle ? (
+        <p className="mt-0.5 break-words text-sm text-muted-foreground">
+          {subtitle}
+        </p>
+      ) : null}
+    </>
+  );
+
+  if (!action) {
+    return (
+      <>
+        {heading}
+        {children}
+      </>
+    );
+  }
+
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <div className="min-w-0 flex-1 basis-56">
-        <h1 className="flex items-center gap-2 text-base font-semibold leading-tight">
-          {indicator}
-          <span className="min-w-0 break-words">{title}</span>
-        </h1>
-        {subtitle ? (
-          <p className="mt-0.5 break-words text-sm text-muted-foreground">
-            {subtitle}
-          </p>
-        ) : null}
+    <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(12rem,30%)] sm:gap-x-6 md:gap-x-8">
+      <div className="min-w-0 sm:col-start-1">{heading}</div>
+      <div className="mt-3 flex items-center justify-center sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:mt-0">
+        {action}
       </div>
-      {action}
+      <div className="min-w-0 sm:col-start-1">{children}</div>
     </div>
   );
 }

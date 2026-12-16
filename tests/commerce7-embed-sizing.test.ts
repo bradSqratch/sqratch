@@ -16,9 +16,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 let EmbeddedFrame: typeof import("../src/app/commerce7/connect/embed-panel").EmbeddedFrame;
 let NewTabAction: typeof import("../src/app/commerce7/connect/embed-panel").NewTabAction;
 let Panel: typeof import("../src/app/commerce7/connect/embed-panel").Panel;
-let PanelHeader: typeof import("../src/app/commerce7/connect/embed-panel").PanelHeader;
+let PanelLayout: typeof import("../src/app/commerce7/connect/embed-panel").PanelLayout;
 before(async () => {
-  ({ EmbeddedFrame, NewTabAction, Panel, PanelHeader } =
+  ({ EmbeddedFrame, NewTabAction, Panel, PanelLayout } =
     await import("../src/app/commerce7/connect/embed-panel"));
 });
 
@@ -87,7 +87,7 @@ describe("content-driven height", () => {
       createElement(
         Panel,
         null,
-        createElement(PanelHeader, {
+        createElement(PanelLayout, {
           title: "T",
           action: createElement(NewTabAction, { href: "/x" } as never, "Go"),
         }),
@@ -98,7 +98,26 @@ describe("content-driven height", () => {
 
   test("actions have a touch-sized target and wrap under the heading on narrow frames", () => {
     assert.match(panel, /min-h-11/);
-    assert.match(panel, /flex-wrap/);
+  });
+
+  test("wide frames use two columns with the action centred; narrow frames stack it above the details", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        PanelLayout,
+        {
+          title: "T",
+          action: createElement(NewTabAction, { href: "/x" } as never, "Go"),
+        },
+        createElement("p", null, "details"),
+      ),
+    );
+    assert.ok(html.indexOf("<h1") < html.indexOf("<a "));
+    assert.ok(html.indexOf("<a ") < html.indexOf(">details<"));
+    assert.match(html, /sm:grid-cols-\[minmax\(0,1fr\)_minmax\(12rem,30%\)\]/);
+    assert.match(html, /sm:row-span-2/);
+    assert.match(html, /items-center justify-center sm:col-start-2/);
+    assert.match(html, /sm:gap-x-6 md:gap-x-8/);
+    assert.match(panel, /w-full[^"]*sm:w-auto/);
   });
 });
 

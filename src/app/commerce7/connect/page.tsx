@@ -20,7 +20,7 @@ import {
   NewTabAction,
   Note,
   Panel,
-  PanelHeader,
+  PanelLayout,
   SuccessDot,
   Tenant,
   type PanelTone,
@@ -90,7 +90,7 @@ export default async function Commerce7ConnectPage({
   if (!tenantId || !accountToken) {
     return (
       <Shell tone="error" live="alert">
-        <PanelHeader title="Missing Commerce7 context" />
+        <PanelLayout title="Missing Commerce7 context" />
         <Note>
           Open this page from the SQRATCH app inside your Commerce7 admin.
         </Note>
@@ -107,7 +107,7 @@ export default async function Commerce7ConnectPage({
   if (!verification.ok) {
     return (
       <Shell tone="error" live="alert">
-        <PanelHeader title="Could not verify your Commerce7 account" />
+        <PanelLayout title="Could not verify your Commerce7 account" />
         <Note>
           {verification.reason === "UNAUTHORIZED"
             ? "Your Commerce7 session has expired or is not permitted. Reload this page from your Commerce7 admin and try again."
@@ -133,7 +133,7 @@ export default async function Commerce7ConnectPage({
   ) {
     return (
       <Shell tone="error" live="alert">
-        <PanelHeader title="SQRATCH is not installed on this tenant" />
+        <PanelLayout title="SQRATCH is not installed on this tenant" />
         <Note>
           Install the SQRATCH app on <Tenant>{tenantId}</Tenant> from the
           Commerce7 App Store, then reopen this page.
@@ -172,7 +172,7 @@ export default async function Commerce7ConnectPage({
 
     return (
       <Shell tone={tone} live="status">
-        <PanelHeader
+        <PanelLayout
           indicator={healthy ? <SuccessDot /> : undefined}
           title={healthy ? "Connected to SQRATCH" : view.headline}
           action={
@@ -180,23 +180,24 @@ export default async function Commerce7ConnectPage({
               Open SQRATCH
             </NewTabAction>
           }
-        />
-        <Facts
-          items={[
-            { label: "SQRATCH brand", value: connection.brand.name },
-            {
-              label: "Commerce7 tenant",
-              value: <span className="break-all">{tenantId}</span>,
-            },
-            { label: "Status", value: view.label },
-          ]}
-        />
-        {healthy ? null : (
-          <Note>
-            {view.detail ? `${view.detail} ` : ""}
-            Open SQRATCH to review this connection in your Store workspace.
-          </Note>
-        )}
+        >
+          <Facts
+            items={[
+              { label: "SQRATCH brand", value: connection.brand.name },
+              {
+                label: "Commerce7 tenant",
+                value: <span className="break-all">{tenantId}</span>,
+              },
+              { label: "Status", value: view.label },
+            ]}
+          />
+          {healthy ? null : (
+            <Note>
+              {view.detail ? `${view.detail} ` : ""}
+              Open SQRATCH to review this connection in your Store workspace.
+            </Note>
+          )}
+        </PanelLayout>
       </Shell>
     );
   }
@@ -205,7 +206,7 @@ export default async function Commerce7ConnectPage({
   if (!commerce7RoleCanLink(verification.user.role)) {
     return (
       <Shell tone="error" live="alert">
-        <PanelHeader title="Additional Commerce7 permission required" />
+        <PanelLayout title="Additional Commerce7 permission required" />
         <Note>
           Connecting <Tenant>{tenantId}</Tenant> to a SQRATCH brand must be done
           by a Commerce7 Admin Owner. Please ask an Admin Owner to complete the
@@ -230,7 +231,7 @@ export default async function Commerce7ConnectPage({
 
   return (
     <Shell>
-      <PanelHeader
+      <PanelLayout
         title="Connect to SQRATCH"
         subtitle={
           <>
@@ -238,11 +239,12 @@ export default async function Commerce7ConnectPage({
           </>
         }
         action={<NewTabAction href={linkUrl}>Connect to SQRATCH</NewTabAction>}
-      />
-      <Note>
-        SQRATCH opens in a new tab where you sign in and choose a brand to
-        connect. This link expires in 10 minutes.
-      </Note>
+      >
+        <Note>
+          SQRATCH opens in a new tab where you sign in and choose a brand to
+          connect. This link expires in 10 minutes.
+        </Note>
+      </PanelLayout>
     </Shell>
   );
 }
