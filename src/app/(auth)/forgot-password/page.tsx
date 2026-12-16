@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AuthPageShell, authButtonClass, authInputClass } from "@/components/auth/auth-page-shell";
+import { AuthPageShell, authButtonClass, authInputClass, authLinkClass } from "@/components/auth/auth-page-shell";
 import { isValidEmail } from "@/lib/email-validation";
 
 export default function ForgotPasswordPage() {
@@ -51,8 +51,8 @@ export default function ForgotPasswordPage() {
           <p role="status" className="text-green-700 dark:text-green-400">
             {sentMessage}
           </p>
-          <p className="text-sm text-copy-60">The link works once and expires in 30 minutes. Check your spam folder if it does not arrive.</p>
-          <Link href="/login" className="text-sm text-ink underline">
+          <p className="text-sm text-copy-65">The link works once and expires in 30 minutes. Check your spam folder if it does not arrive.</p>
+          <Link href="/login" className={`text-sm text-ink ${authLinkClass}`}>
             Back to login
           </Link>
         </div>
@@ -78,10 +78,10 @@ export default function ForgotPasswordPage() {
             />
           </div>
           <Button type="submit" disabled={submitting || !email} className={authButtonClass}>
-            {submitting ? "Sending..." : "Send reset link"}
+            {submitting ? "Sending…" : "Send reset link"}
           </Button>
-          <p className="text-center text-sm text-copy-60">
-            <Link href="/login" className="text-ink underline">
+          <p className="text-center text-sm text-copy-65">
+            <Link href="/login" className={`text-ink ${authLinkClass}`}>
               Back to login
             </Link>
           </p>

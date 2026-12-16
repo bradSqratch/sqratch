@@ -66,7 +66,7 @@ export default function BrandCampaignsPage() {
           <p className="text-sm text-copy-65">No campaigns yet.</p>
         </PageCard>
       ) : (
-        <div className="grid gap-5 xl:grid-cols-2">
+        <section aria-label="Campaign results" className="grid gap-5 xl:grid-cols-2">
           {campaigns.map((campaign) => (
             <PageCard key={campaign.id}>
               <div className="flex items-center justify-between gap-3">
@@ -106,34 +106,17 @@ export default function BrandCampaignsPage() {
                   asChild
                   className="rounded-full border border-edge bg-primary text-primary-foreground"
                 >
-                  <Link href={`/dashboard/brand/campaigns/${campaign.id}/edit`}>
-                    Edit
-                  </Link>
-                </Button>
-                <Button
-                  asChild
-                  variant="outline"
-                  className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
-                >
-                  <Link href={`/dashboard/brand/campaigns/${campaign.id}/products`}>
-                    Campaign products
-                  </Link>
-                </Button>
-                <Button
-                  asChild
-                  variant="outline"
-                  className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
-                >
                   <Link
-                    href={`/dashboard/brand/campaigns/${campaign.id}/experiences`}
+                    href={`/dashboard/brand/campaigns/${campaign.id}/edit`}
+                    aria-label={`Manage ${campaign.name}`}
                   >
-                    Attach experiences
+                    Manage
                   </Link>
                 </Button>
               </div>
             </PageCard>
           ))}
-        </div>
+        </section>
       )}
     </BrandPageShell>
   );

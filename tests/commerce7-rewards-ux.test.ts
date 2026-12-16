@@ -243,13 +243,13 @@ test("locked: the card still renders with the unlock message and no points, offe
   assert.match(copy, /Commerce7 rewards/); assert.match(copy, /You have not unlocked this campaign yet\. Scan and unlock this campaign to view its rewards\./);
   assert.ok(!nodes(tree).some((node) => node.type === "Button"), "no Claim, Log in or other button"); assert.doesNotMatch(copy, /spendable points|claims remaining|Claim for/i);
 });
-test("ready: the existing experience is unchanged, with or without the explicit marker; an empty ready state renders nothing", async () => {
+test("ready: the existing experience is unchanged, with or without the explicit marker; an empty ready state renders nothing when the page owns the message", async () => {
   for (const marker of [{ viewerState: "READY" }, {}]) {
     const app = await mounted({ experienceSlug: "wine" }, { ...marker, offers: [offer], claims: [], points: 500 });
     const tree = app.render(); assert.match(text(tree), /500\s+spendable points/); assert.match(text(tree), /25\s+claims remaining/); assert.ok(button(tree, "Claim for"));
     assert.ok(!nodes(tree).some((node) => node.type === "Button" && text(node).trim() === "Log in"));
   }
-  const empty = await mounted({ experienceSlug: "wine" }, { viewerState: "READY", offers: [], claims: [], points: 0 }); assert.equal(empty.render(), null);
+  const empty = await mounted({ experienceSlug: "wine", hideEmptyState: true }, { viewerState: "READY", offers: [], claims: [], points: 0 }); assert.equal(empty.render(), null);
 });
 test("a late response from another Experience/campaign can never render its state in the current context", async () => {
   const app = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { experienceSlug: "old", campaignId: "old-campaign" }); app.render(); app.flush();
@@ -259,7 +259,10 @@ test("a late response from another Experience/campaign can never render its stat
   const tree = app.render(); assert.match(text(tree), /not unlocked this campaign/); assert.doesNotMatch(text(tree), /Old campaign offer/);
   const swapped = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { experienceSlug: "a" }); swapped.render(); swapped.flush();
   swapped.setProps({ experienceSlug: "b" }); swapped.render(); swapped.flush();
-  swapped.requests[0].resolve(restricted("SIGNED_OUT")); await settle(); assert.equal(swapped.render(), null, "the old context's signed-out card is not shown while the new context loads");
+  swapped.requests[0].resolve(restricted("SIGNED_OUT")); await settle();
+  const loading = text(swapped.render());
+  assert.match(loading, /Loading Commerce7 rewards/, "the new context shows its own loading state, never a blank panel");
+  assert.doesNotMatch(loading, /Sign in to view the rewards/, "the old context's signed-out card is not shown while the new context loads");
 });
 
 test("Brand offer list: an active offer offers Disable, an inactive one offers Enable, and neither needs Edit", async () => {
@@ -644,14 +647,14 @@ test("a used coupon reads 'Coupon used' and never shows a reusable code; the Bra
 });
 
 // ── I: status badges ──
-test("offer status is a separate badge with text, green when active and red when inactive", async () => {
+test("offer status is a separate badge with text: green when enabled, neutral (never red) when off", async () => {
   const listed = (id: string, isActive: boolean) => ({ ...offer, id, title: `Offer ${id}`, appliesTo: "ALL_PRODUCTS", rewardMode: "DISCOUNT", isActive, maxTotalRedemptions: 25, maxRedemptionsPerUser: 1, totalClaims: 0, issuedCount: 0, _count: { redemptions: 0 }, commerce7Config: { eligibilityMode: "ANYONE_WITH_CODE", discountEnabled: true }, products: [] });
   const app = await brandForm({ ...brandData, offers: [listed("live", true), listed("paused", false)] });
   const tree = app.render(); const copy = text(tree);
-  assert.doesNotMatch(copy, /Offer live · Active|Offer paused · Inactive/);
-  const badges = nodes(tree).filter((node) => node.type === "span" && /^(Active|Inactive)$/.test(text(node).trim()));
-  assert.deepEqual(badges.map((node) => text(node).trim()), ["Active", "Inactive"]);
-  assert.match(String(badges[0].props.className), /rounded-full/); assert.match(String(badges[0].props.className), /emerald/); assert.match(String(badges[1].props.className), /red/);
+  assert.doesNotMatch(copy, /Offer live · Enabled|Offer paused · Off/);
+  const badges = nodes(tree).filter((node) => node.type === "span" && /^(Enabled|Off)$/.test(text(node).trim()));
+  assert.deepEqual(badges.map((node) => text(node).trim()), ["Enabled", "Off"]);
+  assert.match(String(badges[0].props.className), /rounded-full/); assert.match(String(badges[0].props.className), /emerald/); assert.doesNotMatch(String(badges[1].props.className), /red|emerald/);
   assert.ok(nodes(tree).some((node) => /^h3$|^p$/.test(node.type) && text(node).trim() === "Offer live"), "the title stands on its own");
 });
 
@@ -664,7 +667,7 @@ test("the editor marks Percentage draft-only while Commerce7 percentage units ar
   assert.equal(activeBox(app).props.checked, false); assert.equal(activeBox(app).props.disabled, true); assert.match(text(app.render()), /no sandbox coupon has confirmed that 1500 shows as 15%/);
   const paused = { ...offer, id: "pct", title: "Fifteen Percent", appliesTo: "ALL_PRODUCTS", rewardMode: "DISCOUNT", isActive: true, discountType: "PERCENTAGE", discountAmountCents: null, discountPercentageBasisPoints: 1500, maxTotalRedemptions: 25, maxRedemptionsPerUser: 1, totalClaims: 1, issuedCount: 1, _count: { redemptions: 1 }, commerce7Config: { eligibilityMode: "ANYONE_WITH_CODE", discountEnabled: true }, products: [], eligibility: { state: "BLOCKED", blockers: ["PERCENTAGE_UNVERIFIED"] } };
   const list = await brandForm({ ...gated, offers: [paused] });
-  assert.match(text(list.render()), /15% off/); assert.match(text(list.render()), /New claims are paused\. The reward stays Active; existing claims, issued coupons and granted access are unchanged/);
+  assert.match(text(list.render()), /15% off/); assert.match(text(list.render()), /New claims are paused\. The reward stays enabled; existing claims, issued coupons and granted access are unchanged/);
 });
 
 // ── Final QA: activation reasons beside Active, immediate recalculation, verified percentages, multi-tag drift ──
@@ -700,12 +703,12 @@ test("editing an Active offer that a gate now blocks explains how to save it as 
   (activeBox(app).props.onChange as (e: object) => void)({ target: { checked: false } }); assert.match(text(blockersNote(app)), /can be saved as a draft but cannot be activated yet/);
 });
 
-test("a multi-tag Active offer shows Active and Open for claims, notes that the other tags grant access independently, and can list them", async () => {
+test("a multi-tag enabled offer shows Enabled and Claimable now, notes that the other tags grant access independently, and can list them", async () => {
   const live = { ...offer, id: "rare-access", title: "Rare access", appliesTo: "SPECIFIC_PRODUCTS", rewardMode: "EXCLUSIVE_PRODUCT_ACCESS", isActive: true, maxTotalRedemptions: 25, maxRedemptionsPerUser: 1, totalClaims: 1, issuedCount: 1, editable: false, exclusiveAccessStatus: "CONFIGURED", exclusiveTagCount: 3, _count: { redemptions: 1 }, commerce7Config: { eligibilityMode: "CLAIMANT_ONLY", discountEnabled: false, exclusiveTagTitle: "SQRATCH Rare Wine Test" }, products: [{ externalProductId: "rare" }], eligibility: { state: "READY", blockers: [] } };
   const app = await brandForm({ ...catalogData, offers: [live] });
   const tree = app.render(); const copy = text(tree);
   const badges = nodes(tree).filter((node) => node.type === "span" && /rounded-full/.test(String(node.props.className))).map((node) => text(node).trim());
-  assert.deepEqual(badges, ["Active", "Open for claims"], "stored state and current claimability side by side");
+  assert.deepEqual(badges, ["Enabled", "Claimable now"], "stored state and current claimability side by side");
   assert.match(copy, /Other Customer Tags also grant access/); assert.match(copy, /secured to\s+3\s+Customer Tags/); assert.match(copy, /any of the\s+2\s+other tag\s*s\s+can buy it independently/);
   const card = nodes(tree).find((node) => node.type === "div" && /rounded-xl border p-4 flex/.test(String(node.props.className)) && text(node).includes("Rare access"))!;
   assert.doesNotMatch(text(card), /draft|paused|cannot be activated/i, "no stale multi-tag restriction"); assert.doesNotMatch(text(card), /coupon valid/, "an access-only reward issues no coupon");
@@ -715,7 +718,7 @@ test("a multi-tag Active offer shows Active and Open for claims, notes that the 
   const listed = text(app.render()); assert.match(listed, /SQRATCH Rare Wine Test \(granted by this reward\), Employee, Investor/); assert.doesNotMatch(listed, /uuid-/);
   // Genuine drift (the granted tag removed from the product) still pauses claims beside the Active badge.
   const drifted = await brandForm({ ...catalogData, offers: [{ ...live, exclusiveAccessStatus: "TAG_REMOVED", eligibility: { state: "BLOCKED", blockers: ["TAG_REMOVED"] } }] });
-  assert.deepEqual(nodes(drifted.render()).filter((node) => node.type === "span" && /rounded-full/.test(String(node.props.className))).map((node) => text(node).trim()), ["Active", "New claims paused"]);
+  assert.deepEqual(nodes(drifted.render()).filter((node) => node.type === "span" && /rounded-full/.test(String(node.props.className))).map((node) => text(node).trim()), ["Enabled", "New claims paused"]);
 });
 
 test("a legacy claimant-only discount card says it is no longer offered and Enable is unavailable until a confirmed edit", async () => {
@@ -784,7 +787,23 @@ test("a failed rewards load shows an error with one in-flight Retry, and an empt
 
   const empty = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { experienceSlug: "none" }); empty.render(); empty.flush();
   empty.requests[0].resolve({ offers: [], claims: [], points: 0 }); await settle();
-  assert.equal(text(empty.render()), "", "no rewards is an empty state, not an error");
+  assert.match(text(empty.render()), /^No Commerce7 rewards are available right now\.$/, "no rewards is a short empty line, not an error");
+  assert.ok(!nodes(empty.render()).some((node) => node.props.role === "alert"));
+  const owned = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { experienceSlug: "none", hideEmptyState: true }); owned.render(); owned.flush();
+  owned.requests[0].resolve({ offers: [], claims: [], points: 0 }); await settle();
+  assert.equal(text(owned.render()), "", "the page can own the empty message");
+});
+
+test("onResolved reports the count after a load and whether the load failed", async () => {
+  const calls: [number, boolean][] = [];
+  const onResolved = (count: number, hadError: boolean) => { calls.push([count, hadError]); };
+  const ok = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { onResolved }); ok.render(); ok.flush();
+  assert.deepEqual(calls, [], "nothing is reported while loading");
+  ok.requests[0].resolve({ offers: [], claims: [], points: 0 }); await settle(); ok.render(); ok.flush();
+  assert.deepEqual(calls, [[0, false]]);
+  const failed = harness("src/components/rewards/commerce7-rewards-client.tsx", "Commerce7RewardsClient", { onResolved }); failed.render(); failed.flush();
+  failed.requests[0].reject(new Error("down")); await settle(); failed.render(); failed.flush();
+  assert.deepEqual(calls.at(-1), [0, true]);
 });
 
 test("a failed retry keeps the error visible and a later retry can succeed", async () => {
@@ -851,4 +870,14 @@ test("a disconnected Commerce7 shows history read-only: no create form, no edit 
   const label = (offer: string, name: string) => nodes(row(offer)).find((node) => node.type === "Button" && text(node).trim() === name)!;
   assert.equal(label("Offer on", "Edit").props.disabled, true); assert.equal(label("Offer off", "Enable").props.disabled, true); assert.equal(label("Offer on", "Disable").props.disabled, false, "an active offer can still be turned off");
   assert.equal(button(tree, "Check provider result").props.disabled, true);
+});
+
+test("existing offers and claims come before the creation form; the explainer is a disclosure", () => {
+  const source = readFileSync("src/components/rewards/commerce7-brand-rewards.tsx", "utf8");
+  const offers = source.indexOf('<h2 className="text-lg font-medium">Offers</h2>');
+  const claims = source.indexOf("Claims and provider setup");
+  const how = source.indexOf("How Commerce7 rewards work");
+  const form = source.indexOf("<form ref={formRef}");
+  assert.ok(offers > 0 && offers < claims && claims < how && how < form);
+  assert.match(source, /howOpen \?\? data\.offers\.length === 0/);
 });

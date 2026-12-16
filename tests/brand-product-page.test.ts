@@ -449,3 +449,30 @@ describe("static source assertions", () => {
     assert.match(clientSource, /src=\{product\.imageUrl\}/);
   });
 });
+
+describe("products page order and shopify page ownership", () => {
+  const products = readFileSync("src/app/(withSidebar)/dashboard/brand/products/BrandProductsClient.tsx", "utf8");
+  const shopify = readFileSync("src/app/(withSidebar)/dashboard/brand/shopify/BrandShopifyClient.tsx", "utf8");
+
+  test("search and the product list come before sync history, which is collapsed and mounted only when opened", () => {
+    const search = products.indexOf('placeholder="Search by title or SKU"');
+    const history = products.indexOf("<SyncRunHistory connectionId");
+    assert.ok(search > 0 && history > search, "search precedes the history");
+    assert.match(products, /detailsOpen \? <SyncRunHistory/);
+    assert.match(products, /Sync details/);
+    assert.doesNotMatch(products, /Last successful sync|Connection status<\/p>/, "the three status cards are gone");
+  });
+
+  test("the unavailable filter is named plainly and explained once", () => {
+    assert.match(products, /<option value="unavailable">Unavailable<\/option>/);
+    assert.doesNotMatch(products, /<option value="unavailable">Inactive/);
+    assert.match(products, /Unavailable products are draft, archived or removed in your store\./);
+  });
+
+  test("the Shopify page no longer lists products; it links to Products and keeps a collapsed live check", () => {
+    assert.doesNotMatch(shopify, /Showing up to 100/);
+    assert.doesNotMatch(shopify, /Preview products/);
+    assert.match(shopify, /href="\/dashboard\/brand\/products"/);
+    assert.match(shopify, /Check live connection/);
+  });
+});

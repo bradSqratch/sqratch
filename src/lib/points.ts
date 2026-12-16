@@ -850,30 +850,29 @@ export function buildPointsActivityView(
 // Read model for the dashboard.
 // ---------------------------------------------------------------------------
 
-export async function getUserPointsOverview(userId: string, take = 25) {
-  const [user, account, sourceTotals, reasonTotalsForNullSource, transactionCount, transactions] =
-    await Promise.all([
-      prisma.user.findUnique({
-        where: { id: userId },
-        select: { id: true, name: true },
-      }),
-      prisma.userPointAccount.findUnique({ where: { userId } }),
-      prisma.pointTransaction.groupBy({
-        by: ["sourceType"],
-        where: { userId },
-        _sum: { points: true },
-      }),
-      // Historical rows created before sourceType existed fall back to reason.
-      prisma.pointTransaction.groupBy({
-        by: ["reason"],
-        where: { userId, sourceType: null },
-        _sum: { points: true },
-      }),
-      prisma.pointTransaction.count({ where: { userId } }),
-      prisma.pointTransaction.findMany({
-        where: { userId },
-        orderBy: { createdAt: "desc" },
-        take,
+import { POINTS_ACTIVITY_PAGE_SIZE } from "@/lib/points-activity-page-size";
+export { POINTS_ACTIVITY_PAGE_SIZE };
+
+export class InvalidPointsCursorError extends Error {}
+
+/** A cursor is an owned transaction id; its immutable date and id form the seek boundary. */
+export async function getUserPointsActivity(userId: string, cursor?: string | null) {
+  if (cursor && !/^[A-Za-z0-9_-]{1,128}$/.test(cursor)) throw new InvalidPointsCursorError();
+  const boundary = cursor
+    ? await prisma.pointTransaction.findFirst({ where: { id: cursor, userId }, select: { id: true, createdAt: true } })
+    : null;
+  if (cursor && !boundary) throw new InvalidPointsCursorError();
+
+  const rows = await prisma.pointTransaction.findMany({
+    where: {
+      userId,
+      ...(boundary ? { OR: [
+        { createdAt: { lt: boundary.createdAt } },
+        { createdAt: boundary.createdAt, id: { lt: boundary.id } },
+      ] } : {}),
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: POINTS_ACTIVITY_PAGE_SIZE + 1,
         select: {
           id: true,
           points: true,
@@ -899,13 +898,9 @@ export async function getUserPointsOverview(userId: string, take = 25) {
             },
           },
         },
-      }),
-    ]);
-
-  if (!user) {
-    return null;
-  }
-
+  });
+  const hasNextPage = rows.length > POINTS_ACTIVITY_PAGE_SIZE;
+  const transactions = rows.slice(0, POINTS_ACTIVITY_PAGE_SIZE);
   // ---- Batch-resolve lesson / course / experience / campaign / reward
   // context for the fetched page of transactions. Every lookup below is a
   // single batched query keyed by the distinct ids collected from
@@ -1063,6 +1058,40 @@ export async function getUserPointsOverview(userId: string, take = 25) {
     campaignById,
   });
 
+  return {
+    transactions: enrichedTransactions,
+    nextCursor: hasNextPage ? transactions.at(-1)?.id ?? null : null,
+  };
+}
+
+export async function getUserPointsOverview(userId: string) {
+  const [user, account, sourceTotals, reasonTotalsForNullSource, transactionCount, activity] =
+    await Promise.all([
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true },
+      }),
+      prisma.userPointAccount.findUnique({ where: { userId } }),
+      prisma.pointTransaction.groupBy({
+        by: ["sourceType"],
+        where: { userId },
+        _sum: { points: true },
+      }),
+      // Historical rows created before sourceType existed fall back to reason.
+      prisma.pointTransaction.groupBy({
+        by: ["reason"],
+        where: { userId, sourceType: null },
+        _sum: { points: true },
+      }),
+      prisma.pointTransaction.count({ where: { userId } }),
+      getUserPointsActivity(userId),
+    ]);
+
+  if (!user) {
+    return null;
+  }
+
+
   const bucket = {
     qrPoints: 0,
     bonusPoints: 0,
@@ -1143,6 +1172,7 @@ export async function getUserPointsOverview(userId: string, take = 25) {
       shopifyRewardSpentPoints: bucket.shopifyRewardSpentPoints,
       shopifyRewardRefundedPoints: bucket.shopifyRewardRefundedPoints,
     },
-    transactions: enrichedTransactions,
+    transactions: activity.transactions,
+    nextCursor: activity.nextCursor,
   };
 }

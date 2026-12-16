@@ -26,12 +26,13 @@ test("the seek control is named, announces readable time and moves by whole seco
 
 test("rewards render independently of products and every failure has a retry", () => {
   const shop = read("src/components/experience/shop-client.tsx");
-  const rewards = shop.indexOf("<ShopifyShopRewardCard experienceSlug={experienceSlug} />");
+  const rewards = shop.indexOf("<ShopifyShopRewardCard key={experienceSlug}");
   const productStates = shop.indexOf("{shopLoading || !shopSettled ? (");
   const products = shop.indexOf("{products.length === 0 ? (");
-  // Rewards sit before every product state, so no product branch can hide them.
-  assert.ok(rewards > 0 && rewards < productStates && productStates < products);
-  assert.match(shop, /<Commerce7RewardsClient experienceSlug=\{experienceSlug\} campaignId=\{shopMeta\?\.campaign\?\.id\} \/>/);
+  // The rewards disclosure follows the whole product conditional, so no product branch can hide it.
+  const afterProducts = shop.indexOf("{/* Points rewards are independent of products");
+  assert.ok(productStates > 0 && productStates < products && products < afterProducts && afterProducts < rewards);
+  assert.match(shop, /<Commerce7RewardsClient\s+experienceSlug=\{experienceSlug\}\s+campaignId=\{shopMeta\?\.campaign\?\.id\}(\s+onResolved=\{commerceResolved\})?(\s+hideEmptyState)?\s*\/>/);
   assert.match(shop, /Products could not be loaded\./);
   assert.match(shop, /onClick=\{\(\) => void fetchPage\(null\)\}/);
 

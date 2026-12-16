@@ -88,7 +88,7 @@ test("the rewards page keeps the provider in the URL, never switches on its own,
   assert.ok(!/setProvider\(/.test(page) && !/useState<"SHOPIFY" \| "COMMERCE7">/.test(page), "no provider state that a data load could overwrite");
   assert.ok(!/providers\.COMMERCE7 && !providers\.SHOPIFY/.test(page), "the old 'Shopify unusable, so show Commerce7' rule is gone");
   const shell = page.slice(page.indexOf("<BrandPageShell title=\"Rewards\""), page.indexOf("</BrandPageShell>"));
-  assert.match(shell, /role="tablist"/, "the selector is a child of BrandPageShell"); assert.match(shell, /Reconnect \{PROVIDER_LABEL\[selected\]\}/, "a disconnected provider offers reconnect");
+  assert.match(shell, /role="tablist"/, "the selector is a child of BrandPageShell"); assert.match(shell, /statusView\.action/, "a disconnected provider offers its recovery action from the shared status decision");
   assert.equal(page.match(/<BrandPageShell/g)?.length, 1, "one shell for both providers");
   assert.match(page, /available\.includes\(provider\) \|\| provider === selected/, "an explicitly selected provider is never dropped");
 });
@@ -110,4 +110,20 @@ test("the Brand route no longer caps its catalog or claims: no fixed windows rem
 test("the customer redemptions client pages through the bounded endpoint", () => {
   const client = readFileSync("src/components/rewards/shopify-rewards-client.tsx", "utf8");
   assert.match(client, /limit: String\(REDEMPTION_PAGE_SIZE\)/); assert.match(client, /Load more redemptions/); assert.ok(!client.includes('fetchJson<ShopifyRewardRedemption[]>("/api/rewards/shopify/redemptions")'), "no unbounded list read");
+});
+
+test("Brand Rewards: opening the page never imports products, and a product failure never contradicts the connection status", () => {
+  const page = readFileSync("src/app/(withSidebar)/dashboard/brand/rewards/page.tsx", "utf8");
+  assert.ok(!/if \(isConnected && products\.length === 0\)/.test(page), "no automatic product load on connection");
+  assert.match(page, /form\.appliesTo === "SPECIFIC_PRODUCTS" && isConnected && !productsRequested/, "products load only when specific products are chosen");
+  const loadProducts = page.slice(page.indexOf("async function loadProducts"), page.indexOf("useEffect(() => {\n    void loadPage()"));
+  assert.ok(!/setError\(/.test(loadProducts), "a product failure stays inside the picker");
+  assert.match(loadProducts, /setProductsError\(/);
+});
+
+test("Brand Rewards: an unknown status reads 'Status unavailable', not a fake usable connection", () => {
+  const page = readFileSync("src/app/(withSidebar)/dashboard/brand/rewards/page.tsx", "utf8");
+  assert.ok(!/usable: true/.test(page), "the presence fallback no longer claims usable");
+  assert.match(page, /setPresenceFailed\(true\)/);
+  assert.match(page, /describeConnectionStatus\(/);
 });

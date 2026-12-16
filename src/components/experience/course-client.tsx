@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
+import { courseRewardLine } from "@/lib/checkpoint-copy";
 import { ExperienceShell, GatePanel, LoadingView, ErrorView, PageCard, ProgressBar } from "@/components/experience/experience-shell";
 import type { ExperienceShellData } from "@/components/experience/types";
+import { formatDuration } from "@/lib/format-duration";
 import { Button } from "@/components/ui/button";
 
 type CourseResponse = {
@@ -14,6 +16,7 @@ type CourseResponse = {
     title: string;
     description: string | null;
     access: "PUBLIC" | "PRIVATE";
+    completionPointsReward?: number;
     lessons: Array<{
       id: string;
       title: string;
@@ -83,9 +86,18 @@ export function ExperienceCourseClient({
   }
 
   if (error || !data) {
-    return <ErrorView message={error || "Course not found."} />;
+    return <ErrorView
+        message={error || "Course not found."}
+        onRetry={() => window.location.reload()}
+        href={`/x/${experienceSlug}`}
+        backLabel="Back to experience"
+      />;
   }
 
+  const courseReward = courseRewardLine({
+    points: data.course.completionPointsReward ?? 0,
+    isOwner: data.experience.isCreatorOwner === true,
+  });
   const lessonProgressMap = new Map(
     (progress?.lessonProgress || []).map((item) => [item.lessonId, item]),
   );
@@ -116,8 +128,7 @@ export function ExperienceCourseClient({
         <GatePanel
           experience={data.experience}
           returnTo={`/x/${experienceSlug}/courses/${courseSlug}`}
-          title="This Course Is Locked"
-          description="Private courses require a logged-in account and an unlocked campaign before lessons become available."
+          surface="course"
         />
       ) : (
         <PageCard>
@@ -134,6 +145,9 @@ export function ExperienceCourseClient({
                 {data.course.description}
               </p>
             )}
+            {courseReward ? (
+              <p className="text-sm font-medium text-copy-70">{courseReward}</p>
+            ) : null}
           </div>
 
           <div className="mt-8 space-y-4">
@@ -159,7 +173,7 @@ export function ExperienceCourseClient({
                       {lessonProgress?.isCompleted
                         ? "Completed"
                         : lessonProgress?.lastPositionSeconds
-                          ? `Last watched at ${lessonProgress.lastPositionSeconds}s`
+                          ? `Last watched at ${formatDuration(lessonProgress.lastPositionSeconds)}`
                           : "Not started"}
                     </p>
                   </div>

@@ -6,6 +6,7 @@ import { fetchJson, getErrorMessage } from "@/components/experience/client-utils
 import { PageCard } from "@/components/experience/experience-shell";
 import { AuditHistory } from "@/components/admin/audit-history";
 import { DecisionDialog, type DecisionTarget } from "@/components/admin/decision-dialog";
+import { parseApplicationReason } from "@/lib/approval-application";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -80,15 +81,28 @@ function getDecisionClasses(status: ApprovalHistoryItem["status"]) {
     : "border-rose-400/25 bg-rose-400/10 text-rose-700 dark:text-rose-200";
 }
 
-function ApprovalNote({ reason }: { reason: string | null }) {
+/** Pending applications: the signup answers, shown as labelled plain text. */
+function ApplicationDetails({ reason }: { reason: string | null }) {
+  const parsed = parseApplicationReason(reason, "PENDING");
   return (
-    <div className="rounded-2xl border border-edge/10 bg-inset/20 px-4 py-3">
-      <p className="text-[11px] uppercase tracking-[0.2em] text-copy-40">
-        Admin Note
-      </p>
-      <p className="mt-2 text-sm leading-6 text-copy-65">
-        {reason?.trim() || "No admin note added."}
-      </p>
+    <div className="min-w-0 rounded-2xl border border-edge/15 bg-inset/20 px-4 py-3">
+      <p className="text-[11px] uppercase tracking-[0.2em] text-copy-60">Application</p>
+      {parsed.kind === "fields" ? (
+        <dl className="mt-2 space-y-2">
+          {parsed.fields.map((field) => (
+            <div key={field.key} className="min-w-0">
+              <dt className="text-xs text-copy-60">{field.label}</dt>
+              <dd className="min-w-0 break-words whitespace-pre-wrap text-sm leading-6 text-copy-80">
+                {field.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="mt-2 min-w-0 break-words whitespace-pre-wrap text-sm leading-6 text-copy-65">
+          {parsed.kind === "text" ? parsed.text : "No application details provided."}
+        </p>
+      )}
     </div>
   );
 }
@@ -179,17 +193,17 @@ export default function AdminApprovalsPage() {
           <Tabs defaultValue="creator" className="space-y-5">
             <TabsList
               variant="line"
-              className="rounded-full border border-edge/10 bg-glass-6 p-1"
+              className="h-auto w-full rounded-full border border-edge/10 bg-glass-6 p-1 sm:w-fit"
             >
               <TabsTrigger
                 value="creator"
-                className="rounded-full px-5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+                className="min-w-0 whitespace-normal rounded-full px-3 py-1.5 text-center leading-tight sm:px-5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
               >
                 Creator Applications ({creatorCount})
               </TabsTrigger>
               <TabsTrigger
                 value="brand"
-                className="rounded-full px-5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+                className="min-w-0 whitespace-normal rounded-full px-3 py-1.5 text-center leading-tight sm:px-5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
               >
                 Brand Applications ({brandCount})
               </TabsTrigger>
@@ -206,15 +220,15 @@ export default function AdminApprovalsPage() {
                 data?.creatorRequests.map((request) => (
                   <PageCard key={request.id}>
                     <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                      <div className="space-y-3">
+                      <div className="min-w-0 space-y-3">
                         <div className="flex flex-wrap items-center gap-3">
-                          <h2 className="text-2xl font-semibold">
+                          <h2 className="break-words text-2xl font-semibold">
                             {request.user.name || request.user.email}
                           </h2>
-                          <span className="rounded-full border border-edge/10 px-3 py-1 text-xs text-copy-65">
+                          <span className="rounded-full border border-edge/15 px-3 py-1 text-xs text-copy-65">
                             {request.user.role}
                           </span>
-                          <span className="rounded-full border border-edge/10 px-3 py-1 text-xs text-copy-65">
+                          <span className="rounded-full border border-edge/15 px-3 py-1 text-xs text-copy-65">
                             {request.user.isEmailVerified
                               ? "Email verified"
                               : "Email pending"}
@@ -223,10 +237,10 @@ export default function AdminApprovalsPage() {
                         <p className="text-sm text-copy-60">
                           {request.user.email}
                         </p>
-                        <p className="text-sm text-copy-55">
+                        <p className="text-sm text-copy-60">
                           Applied {formatDateTime(request.createdAt)}
                         </p>
-                        <ApprovalNote reason={request.reason} />
+                        <ApplicationDetails reason={request.reason} />
                       </div>
 
                       <div className="flex flex-col gap-3 sm:flex-row">
@@ -273,14 +287,14 @@ export default function AdminApprovalsPage() {
                 data?.brandRequests.map((request) => (
                   <PageCard key={request.id}>
                     <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-                      <div className="space-y-3">
+                      <div className="min-w-0 space-y-3">
                         <div className="flex flex-wrap items-center gap-3">
-                          <h2 className="text-2xl font-semibold">
+                          <h2 className="break-words text-2xl font-semibold">
                             {request.proposedBrandName ||
                               request.user.name ||
                               request.user.email}
                           </h2>
-                          <span className="rounded-full border border-edge/10 px-3 py-1 text-xs text-copy-65">
+                          <span className="rounded-full border border-edge/15 px-3 py-1 text-xs text-copy-65">
                             {request.user.isEmailVerified
                               ? "Email verified"
                               : "Email pending"}
@@ -290,14 +304,14 @@ export default function AdminApprovalsPage() {
                           {request.user.email}
                         </p>
                         {request.proposedStoreUrl && (
-                          <p className="text-sm text-copy-55">
+                          <p className="min-w-0 break-all text-sm text-copy-60">
                             Store URL: {request.proposedStoreUrl}
                           </p>
                         )}
-                        <p className="text-sm text-copy-55">
+                        <p className="text-sm text-copy-60">
                           Applied {formatDateTime(request.createdAt)}
                         </p>
-                        <ApprovalNote reason={request.reason} />
+                        <ApplicationDetails reason={request.reason} />
                       </div>
 
                       <div className="flex flex-col gap-3 sm:flex-row">
@@ -358,22 +372,22 @@ export default function AdminApprovalsPage() {
               <Table className="min-w-[880px] text-ink">
                 <TableHeader className="[&_tr]:border-edge/10">
                   <TableRow className="border-edge/10 hover:bg-transparent">
-                    <TableHead className="px-6 py-4 text-xs uppercase tracking-[0.18em] text-copy-50">
+                    <TableHead className="px-6 py-4 text-xs uppercase tracking-[0.18em] text-copy-60">
                       Name
                     </TableHead>
-                    <TableHead className="py-4 text-xs uppercase tracking-[0.18em] text-copy-50">
+                    <TableHead className="py-4 text-xs uppercase tracking-[0.18em] text-copy-60">
                       Email
                     </TableHead>
-                    <TableHead className="py-4 text-xs uppercase tracking-[0.18em] text-copy-50">
+                    <TableHead className="py-4 text-xs uppercase tracking-[0.18em] text-copy-60">
                       Type
                     </TableHead>
-                    <TableHead className="py-4 text-xs uppercase tracking-[0.18em] text-copy-50">
+                    <TableHead className="py-4 text-xs uppercase tracking-[0.18em] text-copy-60">
                       Status
                     </TableHead>
-                    <TableHead className="py-4 text-xs uppercase tracking-[0.18em] text-copy-50">
+                    <TableHead className="py-4 text-xs uppercase tracking-[0.18em] text-copy-60">
                       Role
                     </TableHead>
-                    <TableHead className="py-4 text-xs uppercase tracking-[0.18em] text-copy-50">
+                    <TableHead className="py-4 text-xs uppercase tracking-[0.18em] text-copy-60">
                       Reviewed At
                     </TableHead>
                   </TableRow>
@@ -382,22 +396,22 @@ export default function AdminApprovalsPage() {
                   {approvalHistory.map((item) => (
                     <TableRow
                       key={`${item.requestType}:${item.id}`}
-                      className="border-edge/10 text-copy-88 hover:bg-white/[0.03]"
+                      className="border-edge/10 text-copy-88 hover:bg-glass-5"
                     >
-                      <TableCell className="px-6 py-4 font-medium text-ink">
-                        <div className="flex flex-col gap-1">
-                          <span>
+                      <TableCell className="min-w-0 px-6 py-4 font-medium text-ink">
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <span className="min-w-0 break-words">
                             {item.proposedBrandName ||
                               item.user.name ||
                               item.user.email}
                           </span>
-                          <span className="text-xs text-copy-45">
+                          <span className="text-xs text-copy-60">
                             Applied {formatDateTime(item.createdAt)}
                           </span>
-                          <span className="text-xs text-copy-55">
+                          <span className="min-w-0 break-words whitespace-pre-wrap text-xs text-copy-60">
                             Shown to applicant: {item.reason?.trim() || "No reason recorded."}
                           </span>
-                          <span className="text-xs text-copy-55">
+                          <span className="min-w-0 break-words whitespace-pre-wrap text-xs text-copy-60">
                             Internal only: {item.internalNote?.trim() || "None."}
                           </span>
                           <AuditHistory targetType={item.requestType === "CREATOR" ? "CREATOR_REQUEST" : "BRAND_REQUEST"} targetId={item.id} />
@@ -425,7 +439,7 @@ export default function AdminApprovalsPage() {
                         <div className="flex flex-col gap-1">
                           <span>{item.reviewedAt ? formatDateTime(item.reviewedAt) : "Date not recorded"}</span>
                           {item.reviewedBy && (
-                            <span className="text-xs text-copy-45">
+                            <span className="text-xs text-copy-60">
                               by{" "}
                               {item.reviewedBy.name || item.reviewedBy.email}
                             </span>

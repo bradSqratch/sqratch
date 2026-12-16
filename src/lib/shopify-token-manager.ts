@@ -104,7 +104,16 @@ export type TokenEndpointFn = (
 
 export type GetValidAccessTokenResult =
   | { ok: true; accessToken: string }
-  | { ok: false; reason: "NEEDS_RECONNECT" | "NOT_CONNECTED" };
+  | {
+      ok: false;
+      /**
+       * `NEEDS_RECONNECT` is a permanent loss: the merchant must reconnect.
+       * `TEMPORARILY_UNAVAILABLE` is a transient refresh failure: the credential
+       * is intact and trying again later is the right move. Callers must never
+       * tell a merchant to reconnect for the latter.
+       */
+      reason: "NEEDS_RECONNECT" | "NOT_CONNECTED" | "TEMPORARILY_UNAVAILABLE";
+    };
 
 // ---------------------------------------------------------------------------
 // Pure helper functions (exported for unit testing without a real DB)
@@ -738,7 +747,8 @@ export async function getValidAccessToken(
       ) {
         return { ok: true, accessToken: recheck.accessToken };
       }
-      return { ok: false, reason: "NEEDS_RECONNECT" };
+      // Another request still holds the refresh lease: nothing was lost.
+      return { ok: false, reason: "TEMPORARILY_UNAVAILABLE" };
     }
 
     return runRefreshUnderLease(recheck, takeoverLockId, tokenEndpoint);
@@ -791,7 +801,7 @@ async function runRefreshUnderLease(
     // credential is left intact: a transient failure must never disconnect a
     // merchant.
     await releaseLeaseFor(credential, lockId).catch(() => {});
-    return { ok: false, reason: "NEEDS_RECONNECT" };
+    return { ok: false, reason: "TEMPORARILY_UNAVAILABLE" };
   }
 }
 

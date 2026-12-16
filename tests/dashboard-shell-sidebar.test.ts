@@ -27,7 +27,7 @@ describe("dashboard shell sidebar navigation", () => {
   });
 
   test("active state and aria-current are preserved on the link", () => {
-    assert.match(sidebar, /isActive=\{isActive\}/);
+    assert.match(sidebar, /isActive=\{isActive && !isAncestorOfCurrent\}/);
     assert.match(sidebar, /aria-current=\{/);
     assert.match(sidebar, /pathname === item\.url \? "page" : "location"/);
   });

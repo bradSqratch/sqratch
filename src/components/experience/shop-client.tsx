@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import { ExternalLink } from "lucide-react";
 import {
   ErrorView,
   ExperienceShell,
@@ -13,6 +14,13 @@ import { useExperience } from "@/components/experience/use-experience";
 import { Commerce7RewardsClient } from "@/components/rewards/commerce7-rewards-client";
 import { ShopifyShopRewardCard } from "@/components/rewards/shopify-shop-reward-card";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { shouldShowEmptyRewards, type RewardSourceState } from "@/lib/rewards-empty-state";
+import { groupShopProducts } from "@/lib/commerce/shop-grouping";
 import {
   isSafeClickPathSegment,
   parsePublicShopEnvelope,
@@ -29,18 +37,69 @@ import {
 type ShopResponse = PublicShopResponse;
 type ShopProduct = ShopResponse["products"][number];
 
+function ProductTitle({ title }: { title: string }) {
+  const clip = useRef<HTMLSpanElement>(null);
+  const text = useRef<HTMLSpanElement>(null);
+  const animation = useRef<Animation | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  function stop() {
+    animation.current?.cancel();
+    animation.current = null;
+  }
+
+  function reveal() {
+    stop();
+    if (!clip.current || !text.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const distance = text.current.scrollWidth - clip.current.clientWidth;
+    if (distance <= 0) return;
+    const travel = Math.max(600, distance * 12); // about 80px/s: readable, and long titles do not take half a minute
+    animation.current = text.current.animate(
+      [{ transform: "translateX(0)", offset: 0 }, { transform: `translateX(-${distance}px)`, offset: travel / (travel * 2 + 1500) }, { transform: `translateX(-${distance}px)`, offset: (travel + 1500) / (travel * 2 + 1500) }, { transform: "translateX(0)", offset: 1 }],
+      { duration: travel * 2 + 1500, delay: 400, easing: "linear" },
+    );
+  }
+
+  useEffect(() => () => stop(), []);
+  return (
+    <div className="min-w-0">
+      <h3 className="text-lg font-semibold leading-snug text-brand">
+        <button type="button" className="block max-w-full text-left focus-visible:outline-2 focus-visible:outline-ring"
+          aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}
+          onMouseEnter={reveal} onMouseLeave={stop} onFocus={reveal} onBlur={stop}>
+          <span ref={clip} className="block overflow-hidden text-ellipsis whitespace-nowrap">
+            <span ref={text} className="inline-block whitespace-nowrap align-bottom" aria-hidden="true">{title}</span>
+          </span>
+          <span className="sr-only">{title}</span>
+        </button>
+      </h3>
+      {expanded && <p className="mt-1 break-words text-sm text-copy-70">{title}</p>}
+    </div>
+  );
+}
+
 export function ExperienceShopClient({
   experienceSlug,
 }: {
   experienceSlug: string;
 }) {
-  const { data, loading, error } = useExperience(experienceSlug);
+  const { data, loading, error, reload } = useExperience(experienceSlug);
 
   // `experience`/`campaign` are stable across pages (the server returns them
   // identically on every page); only `products` accumulates.
+  const [rewardsOpen, setRewardsOpen] = useState(false);
+  const [rewardsVisited, setRewardsVisited] = useState(false);
+  const [shopifyRewards, setShopifyRewards] = useState<RewardSourceState>({ resolved: false, count: 0, hadError: false });
+  const [commerceRewards, setCommerceRewards] = useState<RewardSourceState>({ resolved: false, count: 0, hadError: false });
+  const shopifyResolved = useCallback((count: number, hadError: boolean) => setShopifyRewards({ resolved: true, count, hadError }), []);
+  const commerceResolved = useCallback((count: number, hadError: boolean) => setCommerceRewards({ resolved: true, count, hadError }), []);
   const [shopMeta, setShopMeta] = useState<Pick<ShopResponse, "experience" | "campaign"> | null>(
     null,
   );
+  useEffect(() => {
+    setShopifyRewards({ resolved: false, count: 0, hadError: false });
+    setCommerceRewards({ resolved: false, count: 0, hadError: false });
+  }, [experienceSlug]);
   const [products, setProducts] = useState<ShopProduct[]>([]);
   const [hasNextPage, setHasNextPage] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -197,52 +256,97 @@ export function ExperienceShopClient({
   }
 
   if (error || !data) {
-    return <ErrorView message={error || "Experience not found."} />;
+    return <ErrorView
+        message={error || "Experience not found."}
+        onRetry={reload}
+        href={`/x/${experienceSlug}`}
+        backLabel="Back to experience"
+      />;
   }
+
+  const grouped = groupShopProducts(products);
+  const renderProduct = (product: (typeof products)[number]) => (
+              <PageCard
+                key={product.id}
+                className="flex min-w-0 flex-col overflow-hidden !py-0 [&_[data-slot=card-content]]:flex [&_[data-slot=card-content]]:flex-1 [&_[data-slot=card-content]]:flex-col [&_[data-slot=card-content]]:p-4 sm:[&_[data-slot=card-content]]:p-5"
+              >
+                <div className="flex flex-1 flex-col">
+                  <div className="overflow-hidden rounded-3xl border border-edge/10">
+                    {product.imageUrl && !failedImageIds.has(product.id) ? (
+                      <Image
+                        src={product.imageUrl}
+                        alt={product.title}
+                        width={640}
+                        height={480}
+                        unoptimized
+                        onError={() => {
+                          setFailedImageIds((current) => {
+                            if (current.has(product.id)) return current;
+                            const next = new Set(current);
+                            next.add(product.id);
+                            return next;
+                          });
+                        }}
+                        /* Provider product images (Commerce7 wine bottle
+                           shots especially) legitimately vary in aspect
+                           ratio. `object-cover` CROPPED them — a tall
+                           bottle lost its top and base inside this 4/3
+                           canvas. `object-contain` keeps the fixed card
+                           footprint every row depends on while showing
+                           the entire source image, matching the Brand
+                           catalog thumbnail fix. */
+                        className="aspect-[4/3] w-full bg-glass-5 object-contain p-2"
+                      />
+                    ) : (
+                      <div className="flex aspect-[4/3] items-center justify-center bg-[linear-gradient(135deg,rgba(96,165,250,0.18),rgba(34,197,94,0.10),rgba(var(--scene-rgb),0.45))] text-sm text-copy-45">
+                        No image
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-3 flex min-w-0 flex-1 flex-col">
+                    <ProductTitle title={product.title} />
+                    <p className="mt-1 min-h-[1.5em] text-sm font-medium text-ink">
+                      {product.priceText || "See price in store"}
+                    </p>
+                    <div className="mt-2 h-[4.5em] text-sm leading-normal text-copy-65">
+                      <p className="line-clamp-3 break-words [overflow-wrap:anywhere]">{product.description || ""}</p>
+                    </div>
+
+                    <div className="mt-auto pt-3">
+                      <Button
+                        type="button"
+                        onClick={() => handleOpenProduct(product)}
+                        disabled={clickingId === product.id}
+                        className="w-full rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
+                      >
+                        {clickingId === product.id ? (
+                          "Opening..."
+                        ) : (
+                          <>
+                            View product
+                            <ExternalLink aria-hidden="true" className="size-4" />
+                            <span className="sr-only">(opens in a new tab)</span>
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </PageCard>
+  );
 
   return (
     <ExperienceShell
       experience={data}
       activeTab="shop"
       actions={
-        <div className="rounded-3xl border border-edge/10 bg-inset/20 p-5">
-          <p className="text-sm text-copy-55">Shop items loaded</p>
-          <p className="mt-2 text-3xl font-semibold">{products.length}</p>
-          <p className="mt-2 text-sm text-copy-55">
-            Opens the merchant storefront in a new tab.
-          </p>
-        </div>
+        <p className="text-sm leading-6 text-copy-65">
+          Products open the merchant storefront in a new tab.
+        </p>
       }
     >
       <div className="space-y-6">
-        {shopMeta && (
-          <PageCard>
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-              <div>
-                <h2 className="text-2xl font-semibold text-brand">Shop</h2>
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-copy-70">
-                  {shopMeta.campaign
-                    ? "These products are linked to this experience, selected for this campaign, or available from its brand storefront."
-                    : "These products are linked to this experience or available from its linked campaign brands and storefronts."}
-                </p>
-              </div>
-              {shopMeta.campaign && (
-                <div className="rounded-2xl border border-edge/10 bg-inset/20 px-4 py-3 text-sm text-copy-65">
-                  Campaign: {shopMeta.campaign.name}
-                </div>
-              )}
-            </div>
-          </PageCard>
-        )}
-
-        {/* Rewards are independent of products: a product failure or an empty
-            catalog must never hide them. Each panel owns its own loading,
-            failed (with Retry) and empty states. */}
-        <ShopifyShopRewardCard experienceSlug={experienceSlug} />
-        {shopSettled && (
-          <Commerce7RewardsClient experienceSlug={experienceSlug} campaignId={shopMeta?.campaign?.id} />
-        )}
-
         {shopLoading || !shopSettled ? (
           <PageCard>
             <p role="status" className="text-sm text-copy-65">Loading products...</p>
@@ -263,116 +367,30 @@ export function ExperienceShopClient({
               </Button>
             </div>
           </PageCard>
-        ) : !shopMeta ? (
-          <PageCard>
-            <div className="space-y-3">
-              <h2 className="text-2xl font-semibold text-brand">Shop</h2>
-              <p className="max-w-2xl text-sm leading-6 text-copy-70">
-                No products have been linked to this experience yet.
-              </p>
-            </div>
-          </PageCard>
         ) : (
           <>
             {products.length === 0 ? (
-              <PageCard>
-                <div className="space-y-3">
-                  <h2 className="text-2xl font-semibold text-brand">Shop</h2>
-                  <p className="max-w-2xl text-sm leading-6 text-copy-70">
-                    No products have been linked to this experience yet.
-                  </p>
-                </div>
-              </PageCard>
+              <p className="rounded-2xl border border-dashed border-edge/15 bg-inset/20 p-5 text-sm text-copy-65">
+                No products have been linked to this experience yet.
+              </p>
             ) : (
               <>
-              <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-                {products.map((product) => (
-                  <PageCard
-                    key={product.id}
-                    className="flex flex-col justify-between overflow-hidden"
-                  >
-                    <div>
-                      <div className="overflow-hidden rounded-3xl border border-edge/10">
-                        {product.imageUrl && !failedImageIds.has(product.id) ? (
-                          <Image
-                            src={product.imageUrl}
-                            alt={product.title}
-                            width={640}
-                            height={480}
-                            unoptimized
-                            onError={() => {
-                              setFailedImageIds((current) => {
-                                if (current.has(product.id)) return current;
-                                const next = new Set(current);
-                                next.add(product.id);
-                                return next;
-                              });
-                            }}
-                            /* Provider product images (Commerce7 wine bottle
-                               shots especially) legitimately vary in aspect
-                               ratio. `object-cover` CROPPED them — a tall
-                               bottle lost its top and base inside this 4/3
-                               canvas. `object-contain` keeps the fixed card
-                               footprint every row depends on while showing
-                               the entire source image, matching the Brand
-                               catalog thumbnail fix. */
-                            className="aspect-[4/3] w-full bg-glass-5 object-contain p-2"
-                          />
-                        ) : (
-                          <div className="flex aspect-[4/3] items-center justify-center bg-[linear-gradient(135deg,rgba(96,165,250,0.18),rgba(34,197,94,0.10),rgba(var(--scene-rgb),0.45))] text-sm text-copy-45">
-                            No image
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="mt-5 flex flex-1 flex-col">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-full border border-edge/10 px-3 py-1 text-xs text-copy-60">
-                            {product.source === "CAMPAIGN_PRODUCT"
-                              ? "Campaign product"
-                              : "Brand storefront"}
-                          </span>
-                          {product.brand && (
-                            <span className="rounded-full border border-edge/10 px-3 py-1 text-xs text-copy-60">
-                              {product.brand.name}
-                            </span>
-                          )}
-                          {product.productCampaign && (
-                            <span className="rounded-full border border-edge/10 px-3 py-1 text-xs text-copy-60">
-                              Campaign: {product.productCampaign.name}
-                            </span>
-                          )}
-                        </div>
-
-                        <h3 className="mt-4 text-xl font-semibold text-brand">
-                          {product.title}
-                        </h3>
-                        {product.description && (
-                          <p className="mt-2 text-sm leading-6 text-copy-65">
-                            {product.description}
-                          </p>
-                        )}
-                        <p className="mt-2 text-sm text-copy-55">
-                          {product.priceText || "Price available in store"}
-                        </p>
-
-                        <div className="mt-6">
-                          <Button
-                            type="button"
-                            onClick={() => handleOpenProduct(product)}
-                            disabled={clickingId === product.id}
-                            className="w-full rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
-                          >
-                            {clickingId === product.id
-                              ? "Opening..."
-                              : "View product"}
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  </PageCard>
-                ))}
-              </div>
+              {grouped.featured.map((group, index) => (
+                <section key={`featured-${group.campaign ?? index}`} className="space-y-4">
+                  <h2 className="text-xl font-semibold text-brand">
+                    {grouped.featured.length > 1 && group.campaign ? group.campaign : "Featured"}
+                  </h2>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">{group.items.map(renderProduct)}</div>
+                </section>
+              ))}
+              {grouped.more.length > 0 ? (
+                <section className="space-y-4">
+                  {grouped.featured.length > 0 ? (
+                    <h2 className="text-xl font-semibold text-brand">More from the brand</h2>
+                  ) : null}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">{grouped.more.map(renderProduct)}</div>
+                </section>
+              ) : null}
 
               {shopError && (
                 <PageCard>
@@ -397,6 +415,46 @@ export function ExperienceShopClient({
             )}
           </>
         )}
+
+        {/* Points rewards are independent of products: a product failure or an empty catalog never
+            hides them. They load only when the visitor opens this section; each panel owns its own
+            loading, failed (with Retry) and empty states. */}
+        <Collapsible
+          open={rewardsOpen}
+          onOpenChange={(open) => { setRewardsOpen(open); if (open) setRewardsVisited(true); }}
+          className="rounded-lg border border-edge/10 bg-inset/10"
+        >
+          <CollapsibleTrigger className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm">
+            <span className="min-w-0">
+              <span className="font-medium">Use your points</span>
+              <span className="text-copy-65"> &middot; rewards you can claim</span>
+            </span>
+            <span className="shrink-0 text-xs text-copy-65">{rewardsOpen ? "Hide" : "Show"}</span>
+          </CollapsibleTrigger>
+          <CollapsibleContent forceMount>
+            {rewardsVisited ? (
+              <div className="space-y-6 border-t border-edge/10 px-4 py-4">
+                <ShopifyShopRewardCard key={experienceSlug} experienceSlug={experienceSlug} onResolved={shopifyResolved} />
+                {/* Commerce7 needs the campaign from the products response. Until then say so, but only once
+                    Shopify has stopped showing its own loader, so the panel is never blank or doubly loading. */}
+                {!shopSettled && shopifyRewards.resolved && (
+                  <p role="status" aria-busy="true" className="text-sm text-copy-65">Loading more rewards…</p>
+                )}
+                {shopSettled && (
+                  <Commerce7RewardsClient
+                    experienceSlug={experienceSlug}
+                    campaignId={shopMeta?.campaign?.id}
+                    onResolved={commerceResolved}
+                    hideEmptyState
+                  />
+                )}
+                {shopSettled && shouldShowEmptyRewards([shopifyRewards, commerceRewards]) && (
+                  <p className="text-sm text-copy-65">No rewards to claim right now.</p>
+                )}
+              </div>
+            ) : null}
+          </CollapsibleContent>
+        </Collapsible>
       </div>
     </ExperienceShell>
   );

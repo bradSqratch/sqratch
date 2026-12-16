@@ -30,6 +30,7 @@ import type {
   Prisma,
 } from "@prisma/client";
 import type { OrderDateBasis } from "./order-date-basis";
+import { attributionProviderIds } from "./order-attribution";
 
 export type CommerceOrderListCursor = { createdAt: string; id: string };
 
@@ -78,6 +79,113 @@ export function buildCommerceOrderCursorWhere(
   };
 }
 
+/**
+ * LIST ORDER. `store` (default) sorts by the store's own order date, newest first,
+ * so the list reads like the store's order history. `received` sorts by when
+ * SQRATCH ingested the order, which is the order a late webhook or backfill arrived.
+ *
+ * Orders with no store date sort last under `store`, so a malformed ingest can never
+ * jump to the top or break paging.
+ */
+export type OrderSort = "store" | "received";
+export const DEFAULT_ORDER_SORT: OrderSort = "store";
+
+/** Empty means the default. Anything else that is not a known sort is `null` (rejected by the route). */
+export function parseOrderSort(raw: string | null): OrderSort | null {
+  if (raw === null || raw === "") return DEFAULT_ORDER_SORT;
+  return raw === "store" || raw === "received" ? raw : null;
+}
+
+export function orderByForSort(sort: OrderSort): Prisma.CommerceOrderOrderByWithRelationInput[] {
+  if (sort === "received") return [{ createdAt: "desc" }, { id: "desc" }];
+  return [
+    { providerCreatedAt: { sort: "desc", nulls: "last" } },
+    { createdAt: "desc" },
+    { id: "desc" },
+  ];
+}
+
+/** Version 2 cursor, used only by the `store` sort. A cursor without `v` is a legacy `received` cursor. */
+export type StoreOrderListCursor = {
+  v: 2;
+  s: "store";
+  /** Store order date (ISO) of the last row, or null when that row had none. */
+  p: string | null;
+  /** Ingestion time (ISO) of the last row. */
+  c: string;
+  id: string;
+};
+
+export function encodeStoreOrderCursor(cursor: Omit<StoreOrderListCursor, "v" | "s">): string {
+  const value: StoreOrderListCursor = { v: 2, s: "store", ...cursor };
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+}
+
+function validIso(value: unknown): value is string {
+  return typeof value === "string" && !Number.isNaN(new Date(value).getTime());
+}
+
+export function decodeStoreOrderCursor(raw: string | null): StoreOrderListCursor | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Record<string, unknown>;
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      parsed.v === 2 &&
+      parsed.s === "store" &&
+      validIso(parsed.c) &&
+      typeof parsed.id === "string" &&
+      (parsed.p === null || validIso(parsed.p))
+    ) {
+      return { v: 2, s: "store", p: parsed.p as string | null, c: parsed.c, id: parsed.id };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The cursor to apply for a sort. A cursor made for the other sort (or a legacy one under
+ * `store`) returns `null`, which restarts from the first page rather than skipping or
+ * repeating rows.
+ */
+export function cursorWhereForSort(
+  sort: OrderSort,
+  raw: string | null,
+): Prisma.CommerceOrderWhereInput | null {
+  if (sort === "received") {
+    // A version 2 (store) cursor has no `createdAt` field, so it decodes to null here.
+    const received = decodeCommerceOrderCursor(raw);
+    return received ? buildCommerceOrderCursorWhere(received) : null;
+  }
+  const store = decodeStoreOrderCursor(raw);
+  return store ? buildStoreOrderCursorWhere(store) : null;
+}
+
+/**
+ * Keyset predicate for "strictly after this row" under the `store` ordering
+ * (providerCreatedAt desc nulls last, createdAt desc, id desc).
+ */
+export function buildStoreOrderCursorWhere(cursor: StoreOrderListCursor): Prisma.CommerceOrderWhereInput {
+  const createdAt = new Date(cursor.c);
+  const tieBreak: Prisma.CommerceOrderWhereInput = {
+    OR: [{ createdAt: { lt: createdAt } }, { AND: [{ createdAt }, { id: { lt: cursor.id } }] }],
+  };
+  if (cursor.p === null) {
+    return { AND: [{ providerCreatedAt: null }, tieBreak] };
+  }
+  const providerCreatedAt = new Date(cursor.p);
+  return {
+    OR: [
+      { providerCreatedAt: { lt: providerCreatedAt } },
+      { AND: [{ providerCreatedAt }, tieBreak] },
+      { providerCreatedAt: null },
+    ],
+  };
+}
+
 export const DEFAULT_ORDER_LIST_LIMIT = 25;
 export const MAX_ORDER_LIST_LIMIT = 100;
 
@@ -121,10 +229,10 @@ export function normalizeOrderFinancialStatusFilter(
   return null;
 }
 
-export type AttributionFilter = "attributed" | "unattributed" | null;
+export type AttributionFilter = "attributed" | "unattributed" | "unavailable" | null;
 
 export function normalizeAttributionFilter(raw: string | null): AttributionFilter {
-  if (raw === "attributed" || raw === "unattributed") {
+  if (raw === "attributed" || raw === "unattributed" || raw === "unavailable") {
     return raw;
   }
   return null;
@@ -136,8 +244,19 @@ export function buildAttributionWhere(
   if (filter === "attributed") {
     return { attributionId: { not: null } };
   }
+  // "Unattributed" means a SUPPORTED provider's order that matched no click. Orders from a provider
+  // that cannot attribute yet are "unavailable", never a missed sale (see order-attribution.ts).
   if (filter === "unattributed") {
-    return { attributionId: null };
+    return {
+      attributionId: null,
+      provider: { in: attributionProviderIds().supported as CommerceProvider[] },
+    };
+  }
+  if (filter === "unavailable") {
+    return {
+      attributionId: null,
+      provider: { in: attributionProviderIds().unsupported as CommerceProvider[] },
+    };
   }
   return {};
 }

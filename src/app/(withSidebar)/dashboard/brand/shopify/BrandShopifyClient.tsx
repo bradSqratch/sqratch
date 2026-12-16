@@ -2,7 +2,7 @@
 
 import { useBrandFetch } from "@/components/brand/brand-fetch";
 
-import Image from "next/image";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { BrandPageShell } from "@/components/brand/page-shell";
@@ -11,7 +11,11 @@ import { PageCard } from "@/components/experience/experience-shell";
 import { ConfirmDestructive } from "@/components/confirm-destructive";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { safeExternalProductUrl } from "@/lib/commerce/product-link-display";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 
 type BrandProfileResponse = {
   id: string;
@@ -77,7 +81,9 @@ export function BrandShopifyClient({
   const brandFetch = useBrandFetch();
   const [brand, setBrand] = useState<BrandProfileResponse>(null);
   const [shopDomain, setShopDomain] = useState("");
-  const [products, setProducts] = useState<ShopifyProduct[]>([]);
+  // The Products page owns the catalog. This page only offers a live reachability check.
+  const [liveCheck, setLiveCheck] = useState<{ ok: true; count: number } | { ok: false; message: string } | null>(null);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -128,17 +134,20 @@ export function BrandShopifyClient({
     void load();
   }, [searchParams]);
 
-  async function syncProducts() {
+  async function checkLiveConnection() {
     setSyncing(true);
-    setError(null);
+    setLiveCheck(null);
 
     try {
       const productData = await fetchJson<ShopifyProduct[]>(
         "/api/brand/shopify/products",
       );
-      setProducts(productData);
+      setLiveCheck({ ok: true, count: productData.length });
     } catch (syncError) {
-      setError(getErrorMessage(syncError, "Failed to fetch Shopify products."));
+      setLiveCheck({
+        ok: false,
+        message: getErrorMessage(syncError, "Couldn't reach Shopify. Try again."),
+      });
     } finally {
       setSyncing(false);
     }
@@ -168,7 +177,7 @@ export function BrandShopifyClient({
             }
           : current,
       );
-      setProducts([]);
+      setLiveCheck(null);
       setMessage("Shopify disconnected.");
     } catch (disconnectError) {
       setError(
@@ -254,6 +263,14 @@ export function BrandShopifyClient({
     <BrandPageShell
       title="Shopify Connect"
       description="Connect the brand Shopify store, view the current connection status, and sync products into the dashboard."
+      actions={
+        <Link
+          href="/dashboard/brand/commerce"
+          className="inline-flex h-9 items-center rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm text-ink hover:bg-glass-10 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          Back to Store
+        </Link>
+      }
     >
       <PageCard>
         {loading ? (
@@ -322,13 +339,12 @@ export function BrandShopifyClient({
               ) : null}
 
               <Button
+                asChild
                 type="button"
                 variant="outline"
-                onClick={() => void syncProducts()}
-                disabled={syncing || !isConnected}
                 className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
               >
-                {syncing ? "Fetching..." : "Preview products"}
+                <Link href="/dashboard/brand/products">View products</Link>
               </Button>
 
               {isConnected ? (
@@ -415,7 +431,23 @@ export function BrandShopifyClient({
             </div>
           )}
 
-          <div className="mt-5 divide-y divide-edge/10 overflow-hidden rounded-2xl border border-edge/10 bg-inset/20">
+          <details
+            open={!brand?.overallConversionTrackingReady}
+            className="mt-5 overflow-hidden rounded-2xl border border-edge/10 bg-inset/20"
+          >
+            <summary className="flex cursor-pointer items-center justify-between gap-2 px-4 py-3 text-sm font-medium text-ink focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+              <span>Setup steps</span>
+              <span
+                className={`text-sm font-normal ${
+                  brand?.overallConversionTrackingReady
+                    ? "text-emerald-700 dark:text-emerald-300"
+                    : "text-amber-700 dark:text-amber-300"
+                }`}
+              >
+                {brand?.overallConversionTrackingReady ? "Complete" : "Needs attention"}
+              </span>
+            </summary>
+          <div className="divide-y divide-edge/10 border-t border-edge/10">
             {[
               {
                 label: "Shopify connection",
@@ -470,6 +502,7 @@ export function BrandShopifyClient({
               </div>
             ))}
           </div>
+          </details>
 
           <Button
             type="button"
@@ -508,63 +541,48 @@ export function BrandShopifyClient({
         </PageCard>
       )}
 
-      {products.length > 0 && (
-        <PageCard>
-          <h2 className="text-xl font-semibold">Products</h2>
-          <p className="mt-2 text-sm text-copy-55">
-            Showing up to 100 active Shopify products. Draft, archived, and
-            disconnected store products are not shown.
-          </p>
-          <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {products.map((product) => (
-              <div
-                key={product.id}
-                className="rounded-2xl border border-edge/10 bg-inset/20 p-4"
+      {isConnected ? (
+        <Collapsible
+          open={diagnosticsOpen}
+          onOpenChange={setDiagnosticsOpen}
+          className="rounded-lg border border-edge/10 bg-inset/10"
+        >
+          <CollapsibleTrigger className="flex w-full items-center justify-between gap-3 px-4 py-2 text-left text-sm">
+            <span>
+              <span className="font-medium">Diagnostics</span>
+              <span className="text-copy-65"> &middot; check the live connection</span>
+            </span>
+            <span className="text-xs text-copy-65">{diagnosticsOpen ? "Hide" : "Show"}</span>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <div className="space-y-3 border-t border-edge/10 px-4 py-3">
+              <p className="text-sm text-copy-65">
+                Asks Shopify directly whether it responds. It doesn&apos;t change your catalog; manage
+                products on the Products page.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void checkLiveConnection()}
+                disabled={syncing}
+                className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
               >
-                {product.imageUrl ? (
-                  <Image
-                    src={product.imageUrl}
-                    alt={product.title}
-                    width={480}
-                    height={288}
-                    className="mb-4 h-36 w-full rounded-xl border border-edge/10 object-cover"
-                  />
-                ) : (
-                  <div className="mb-4 flex h-36 w-full items-center justify-center rounded-xl border border-edge/10 bg-glass-5 text-xs uppercase tracking-[0.2em] text-copy-35">
-                    No image
-                  </div>
-                )}
-                <h3 className="font-medium">{product.title}</h3>
-                <p className="mt-2 text-sm text-copy-55">
-                  {product.priceRange.min !== null
-                    ? `$${product.priceRange.min}${
-                        product.priceRange.max !== null &&
-                        product.priceRange.max !== product.priceRange.min
-                          ? ` - $${product.priceRange.max}`
-                          : ""
-                      }`
-                    : "No price range"}
+                {syncing ? "Checking..." : "Check live connection"}
+              </Button>
+              {liveCheck?.ok ? (
+                <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">
+                  Shopify responded. {liveCheck.count} active product{liveCheck.count === 1 ? "" : "s"} visible.
                 </p>
-                <p className="mt-2 text-xs text-copy-45">
-                  {product.variantIds.length} variants
+              ) : null}
+              {liveCheck && !liveCheck.ok ? (
+                <p role="alert" className="text-sm text-amber-700 dark:text-amber-200">
+                  {liveCheck.message}
                 </p>
-                {safeExternalProductUrl(product.productUrl) ? (
-                  <a
-                    href={safeExternalProductUrl(product.productUrl) ?? undefined}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-4 inline-flex text-sm text-sky-700 dark:text-sky-300 underline"
-                  >
-                    Open product
-                  </a>
-                ) : (
-                  <p className="mt-4 text-sm text-copy-45">No public product link.</p>
-                )}
-              </div>
-            ))}
-          </div>
-        </PageCard>
-      )}
+              ) : null}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      ) : null}
     </BrandPageShell>
   );
 }

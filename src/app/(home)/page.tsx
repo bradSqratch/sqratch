@@ -5,6 +5,7 @@ import ScratchRevealVideo from "@/components/ScratchRevealVideo";
 import StickyWhatSqratchCreates from "@/components/StickyWhatSqratchCreates";
 import HomeCtaFlipCards from "@/components/HomeCtaFlipCards";
 import WaitlistInline from "@/components/WaitlistInline";
+import { submitWaitlist } from "@/lib/waitlist-client";
 import { motion } from "framer-motion";
 import CommonNavbar from "@/components/commonNavbar";
 import SiteFooter from "@/components/home/site-footer";
@@ -170,26 +171,10 @@ export default function HomePage() {
               <div className="w-full max-w-67.5 sm:max-w-none">
                 <WaitlistInline
                   placeholder="Enter your email"
-                  buttonLabel=" Explore How It Works"
+                  buttonLabel="Join the waitlist"
                   onSubmit={async (email) => {
                     try {
-                      const res = await fetch("/api/public/waitlist", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                          email,
-                          source: "homepage-hero",
-                        }),
-                      });
-
-                      const data = await res.json();
-
-                      if (!res.ok) {
-                        throw new Error(data.error || "Something went wrong");
-                      }
-
-                      // The WaitlistInline component will handle the success state UI
-                      console.log("Joined waitlist:", data);
+                      await submitWaitlist(email, "homepage-hero");
                     } catch (error) {
                       // Re-throw so the component knows an error occurred
                       console.error("Waitlist error:", error);
@@ -198,13 +183,19 @@ export default function HomePage() {
                   }}
                 />
               </div>
+              <a
+                href="#how-it-works"
+                className="inline-flex w-full max-w-67.5 items-center justify-center rounded-full border border-edge/25 bg-inset/30 px-6 py-3 text-[16px] sm:text-[18px] leading-none text-ink backdrop-blur-md transition hover:border-edge/35 sm:w-auto sm:max-w-none"
+              >
+                Explore how it works
+              </a>
             </div>
           </div>
         </div>
       </section>
 
       {/* ============== HOW SQRATCH WORKS SECTION ============== */}
-      <section className="bg-section py-24">
+      <section id="how-it-works" className="bg-section py-24 scroll-mt-24">
         <div className="mx-auto max-w-6xl px-6 sm:px-6 lg:px-8">
           {/* ROW 1: Title + Learn More */}
           <div className="flex items-center justify-between gap-8">

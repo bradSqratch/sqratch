@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import {
@@ -6,14 +7,14 @@ import {
   getViewerContext,
   resolvePublicCampaignId,
 } from "@/lib/experience-access";
-import {
-  attachSessionCookie,
-  ensureViewerSession,
-  getViewerSessionRecord,
-} from "@/lib/session";
+import { getViewerSessionRecord } from "@/lib/session";
 import { resolveValidatedPublicCampaignContext } from "@/lib/campaign-context";
-import { raiseLessonProgress } from "@/lib/lesson-progress";
-import { settleCourseAward, settleLessonAward } from "@/lib/learning-awards";
+import { lockPlaybackAnalytics, raiseLessonProgress, resolveLessonEventName, type LessonEventName } from "@/lib/lesson-progress";
+import { lockLessonShared, settleCourseAward, settleLessonAward } from "@/lib/learning-awards";
+import { checkViewerTag, viewerRejectionBody, viewerTagFor } from "@/lib/viewer-binding";
+import { resolveBindingViewer } from "@/lib/viewer-binding-request";
+
+const NO_STORE = { "Cache-Control": "private, no-store" };
 
 function buildProgressWhere(
   userId: string | null,
@@ -47,6 +48,7 @@ export async function GET(request: NextRequest) {
     const courseId = request.nextUrl.searchParams.get("courseId");
     const lessonId = request.nextUrl.searchParams.get("lessonId");
     const viewer = await getViewerContext(request);
+    const viewerTag = viewerTagFor(await resolveBindingViewer(viewer));
 
     let courseIds: string[] = [];
     let lessonIds: string[] = [];
@@ -129,7 +131,7 @@ export async function GET(request: NextRequest) {
       }
 
       if (course.access === "PRIVATE" && !access.canAccessPrivate) {
-        return NextResponse.json({ data: { lessonProgress: [], courseProgress: [] } });
+        return NextResponse.json({ data: { viewerTag, lessonProgress: [], courseProgress: [] } }, { headers: NO_STORE });
       }
 
       courseIds = [course.id];
@@ -180,7 +182,7 @@ export async function GET(request: NextRequest) {
       }
 
       if (lesson.course.access === "PRIVATE" && !access.canAccessPrivate) {
-        return NextResponse.json({ data: { lessonProgress: [], courseProgress: [] } });
+        return NextResponse.json({ data: { viewerTag, lessonProgress: [], courseProgress: [] } }, { headers: NO_STORE });
       }
 
       courseIds = [lesson.courseId];
@@ -191,8 +193,9 @@ export async function GET(request: NextRequest) {
         data: {
           lessonProgress: [],
           courseProgress: [],
+          viewerTag,
         },
-      });
+      }, { headers: NO_STORE });
     }
 
     const progressWhere = buildProgressWhere(
@@ -260,6 +263,8 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       data: {
+        // Lets the page discard a result that belongs to a different viewer than the one it opened for.
+        viewerTag,
         lessonProgress: progressRows.map((row) => ({
           lessonId: row.lessonId,
           isCompleted: row.isCompleted,
@@ -278,7 +283,7 @@ export async function GET(request: NextRequest) {
           }),
         ),
       },
-    });
+    }, { headers: NO_STORE });
   } catch (error) {
     console.error("[progress/lesson][GET] Error:", error);
     return NextResponse.json(
@@ -365,6 +370,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Lesson not found." }, { status: 404 });
     }
 
+    const { userId } = access.viewer;
+    const browserSession = await getViewerSessionRecord(request);
+    const storedSession = browserSession && (!userId || !browserSession.userId || browserSession.userId === userId)
+      ? browserSession
+      : null;
+    const sessionId = storedSession?.id ?? null;
+    const viewerCheck = checkViewerTag(body?.viewerTag, { userId, sessionId, sessionLinkedUserId: storedSession?.userId });
+    if (!viewerCheck.ok) {
+      return NextResponse.json(viewerRejectionBody(viewerCheck.code), { status: 409, headers: NO_STORE });
+    }
+
     if (lesson.course.access === "PRIVATE" && !access.canAccessPrivate) {
       return NextResponse.json(
         { error: "You do not have access to this lesson." },
@@ -372,48 +388,50 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // `ensureViewerSession`'s update branch writes any NON-NULL campaignId over
-    // whatever is already stored, so passing a guessed campaign here silently
-    // destroyed the visitor's real, cookie-backed UserSession.campaignId (the
-    // one stamped by /api/public/scan or /api/public/campaign/[slug]) on every
-    // progress ping. Two rules now apply:
-    //
-    //  1. If the session already has a stored campaign, pass null — never
-    //     touch it. It is the trusted signal; this route is not its writer.
-    //  2. Otherwise stamp only a genuinely deterministic context. With two or
-    //     more eligible campaigns there is no answer, and campaignIds[0] is a
-    //     guess whose order a co-sponsoring brand could influence.
-    //
-    // The upsert itself stays unconditional: LessonProgress.sessionId is a FK
-    // to UserSession, so the row must exist before progress is written, and
-    // lastSeenAt / userId linking must keep working as before.
-    const storedSession = await getViewerSessionRecord(request);
-    const sessionId = await ensureViewerSession({
-      request,
-      userId: access.viewer.userId,
-      campaignId: storedSession?.campaignId
-        ? null
-        : resolveValidatedPublicCampaignContext({
-            storedCampaignId: null,
-            eligibleCampaignIds: access.campaignIds,
-          }),
-    });
-
-    // Raise-only write: the stored position never decreases and a completed
-    // lesson never reverts, even when a sign-in transfer or another tab writes
-    // the same row at the same time. A CHECKPOINT lesson is completed only by a
-    // correct answer, so watching it never marks it (earlier completions stay).
-    const progress = await raiseLessonProgress(
-      prisma,
-      access.viewer.userId
-        ? { userId: access.viewer.userId }
-        : { sessionId },
-      {
+    // A lesson save does not relink the browser session or refresh its cookie: a response
+    // already in flight could arrive after the browser has switched to another viewer.
+    const saved = await prisma.$transaction(async (tx) => {
+      // A creator can switch a lesson to checkpoints during a save. Hold the same
+      // lesson lock as award settlement and read the policy before granting progress credit.
+      await lockLessonShared(tx, { lessonId });
+      const currentLesson = await tx.lesson.findUnique({
+        where: { id: lessonId },
+        select: { participationPolicy: true },
+      });
+      if (!currentLesson) return null;
+      const update = {
         lessonId,
         lastPositionSeconds,
-        isCompleted: isCompleted && lesson.participationPolicy === "LEGACY_SELF_REPORTED",
-      },
-    );
+        isCompleted: isCompleted && currentLesson.participationPolicy === "LEGACY_SELF_REPORTED",
+      };
+      if (userId) {
+        return { row: await raiseLessonProgress(tx, { userId }, update), policy: currentLesson.participationPolicy };
+      }
+      if (!sessionId) return null;
+
+      // Lock the exact guest session through commit. A deleted or relinked session cannot be
+      // recreated by a late save. Only stamp a campaign when no other entry already set one.
+      const session = await tx.userSession.updateMany({
+        where: { id: sessionId, userId: storedSession?.userId ?? null },
+        data: { lastSeenAt: new Date() },
+      });
+      if (!session.count) return null;
+      const context = {
+        campaignId: storedSession?.campaignId
+          ? null
+          : resolveValidatedPublicCampaignContext({
+              storedCampaignId: null,
+              eligibleCampaignIds: access.campaignIds,
+            }),
+      };
+      if (context.campaignId) await tx.userSession.updateMany({ where: { id: sessionId, campaignId: null }, data: context });
+      return { row: await raiseLessonProgress(tx, { sessionId }, update), policy: currentLesson.participationPolicy };
+    });
+
+    if (!saved) {
+      return NextResponse.json(viewerRejectionBody("VIEWER_CHANGED"), { status: 409, headers: NO_STORE });
+    }
+    const { completedNow, ...progress } = saved.row;
 
     // Award creator-configured completion rewards for logged-in users only.
     // Anonymous completions are rewarded later, on progress merge. Awards are
@@ -425,7 +443,7 @@ export async function POST(request: NextRequest) {
       access.viewer.userId &&
       progress.isCompleted &&
       !access.isCreatorOwner &&
-      lesson.participationPolicy === "LEGACY_SELF_REPORTED"
+      saved.policy === "LEGACY_SELF_REPORTED"
     ) {
       try {
         await settleLessonAward({
@@ -471,33 +489,72 @@ export async function POST(request: NextRequest) {
           (item) => item.campaignId === resolvedCampaignId,
         ) || null;
 
-      await createAnalyticsEvent({
-        request,
-        name: normalizedEventName,
-        brandId: resolvedCampaign?.campaign.brandId || null,
-        campaignId: resolvedCampaign?.campaignId || null,
-        experienceId: lesson.course.experience.id,
-        courseId: lesson.courseId,
-        lessonId: lesson.id,
-        userId: access.viewer.userId,
-        sessionId,
-        pagePath: `/x/${lesson.course.experience.slug}/lessons/${lesson.id}`,
-        data: {
-          progressPercent,
-          lastPositionSeconds: progress.lastPositionSeconds,
-          isCompleted: progress.isCompleted,
-        },
-      });
+      const credited = saved.policy === "LEGACY_SELF_REPORTED";
+      const deduplicateVideoEnd = normalizedEventName === "lesson_completed" && !credited;
+      const recordEvent = async (db: typeof prisma | Prisma.TransactionClient) => {
+        // Session membership can change without moving historical analytics. Only the
+        // authenticated member's own events, or this guest's anonymous events, count.
+        const alreadyRecorded = deduplicateVideoEnd && Boolean(await db.analyticsEvent.findFirst({
+          where: {
+            name: "lesson_completed",
+            lessonId: lesson.id,
+            ...(userId ? { userId } : { sessionId, userId: null }),
+          },
+          select: { id: true },
+        }));
+        const recordedName = resolveLessonEventName({
+          requested: normalizedEventName as LessonEventName,
+          credited,
+          completedNow,
+          alreadyRecorded,
+        });
+        await createAnalyticsEvent({
+          request,
+          name: recordedName,
+          brandId: resolvedCampaign?.campaign.brandId || null,
+          campaignId: resolvedCampaign?.campaignId || null,
+          experienceId: lesson.course.experience.id,
+          courseId: lesson.courseId,
+          lessonId: lesson.id,
+          userId,
+          sessionId,
+          pagePath: `/x/${lesson.course.experience.slug}/lessons/${lesson.id}`,
+          data: {
+            progressPercent,
+            lastPositionSeconds: progress.lastPositionSeconds,
+            isCompleted: progress.isCompleted,
+            // True only for the request that created the lesson credit; the event name alone is a
+            // video-end report, not proof of credit.
+            ...(recordedName === "lesson_completed" ? { credited: credited && completedNow } : {}),
+          },
+        }, db);
+      };
+
+      // A tracking failure cannot undo stored progress. Serialize the read and insert only
+      // for checkpoint video-end events, which do not have an atomic progress credit to dedupe on.
+      try {
+        if (deduplicateVideoEnd) {
+          await prisma.$transaction(async (tx) => {
+            if (userId) await lockPlaybackAnalytics(tx, { userId }, lessonId);
+            else if (sessionId) await lockPlaybackAnalytics(tx, { sessionId }, lessonId);
+            await recordEvent(tx);
+          });
+        } else {
+          await recordEvent(prisma);
+        }
+      } catch (analyticsError) {
+        // Ids make a lost completion event traceable and backfillable; credit and points are unaffected.
+        console.error("[progress/lesson][POST] analytics event error:", {
+          event: normalizedEventName,
+          lessonId: lesson.id,
+          userId,
+          sessionId,
+          error: analyticsError,
+        });
+      }
     }
 
-    const response = NextResponse.json({
-      data: {
-        progress,
-      },
-    });
-
-    attachSessionCookie(response, sessionId);
-    return response;
+    return NextResponse.json({ data: { progress } }, { headers: NO_STORE });
   } catch (error) {
     console.error("[progress/lesson][POST] Error:", error);
     return NextResponse.json(

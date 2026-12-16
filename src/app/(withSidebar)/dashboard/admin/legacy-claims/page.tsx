@@ -62,7 +62,7 @@ const toClaim = (row: ClaimRow): LegacyClaim => ({
 
 type DecisionTarget = { claim: LegacyClaim; decision: "GRANT" | "DECLINE" };
 
-const selectClass = "h-9 rounded-md border border-edge/20 bg-transparent px-3 text-sm text-ink";
+const selectClass = "block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:w-56";
 const STATUSES: ClaimStatus[] = ["PENDING_REVIEW", "GRANTED", "DECLINED", "SUPERSEDED"];
 
 export default function AdminLegacyClaimsPage() {
@@ -143,19 +143,33 @@ export default function AdminLegacyClaimsPage() {
       title="Legacy reward claims"
       description="Learners who marked a lesson complete but were never paid before its creator switched it to checkpoint rewards. Nothing is paid until you grant a claim."
     >
-      <label className="flex flex-col gap-1 text-xs text-copy-60">
+      <label className="flex min-w-0 flex-col gap-1 text-xs text-copy-60">
         Status
-        <select
-          className={selectClass}
-          value={status}
-          onChange={(event) => setStatus(event.target.value as ClaimStatus)}
-        >
-          {STATUSES.map((value) => (
-            <option key={value} value={value} className="bg-popover text-popover-foreground">
-              {CLAIM_STATUS_LABEL[value]}
-            </option>
-          ))}
-        </select>
+        <div className="relative">
+          <select
+            className={selectClass}
+            value={status}
+            onChange={(event) => setStatus(event.target.value as ClaimStatus)}
+          >
+            {STATUSES.map((value) => (
+              <option key={value} value={value} className="bg-popover text-popover-foreground">
+                {CLAIM_STATUS_LABEL[value]}
+              </option>
+            ))}
+          </select>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </div>
       </label>
 
       {error ? (
@@ -172,14 +186,14 @@ export default function AdminLegacyClaimsPage() {
             {items.map((claim) => (
               <li key={claim.id} className="rounded-2xl border border-edge/10 bg-inset/20 p-4 text-sm">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="space-y-1">
+                  <div className="min-w-0 space-y-1 break-words">
                     <p className="font-medium">{claim.lessonTitle}</p>
                     <p className="text-copy-60">{claim.experienceTitle}</p>
                     <p className="text-copy-70">Learner: {claim.learnerName}</p>
                     {claim.status === "PENDING_REVIEW" ? (
                       <p className="text-copy-70">Current reward: {formatPoints(claim.currentRewardPoints)}</p>
                     ) : null}
-                    <p className="text-xs text-copy-50">
+                    <p className="text-xs text-copy-50 break-words">
                       Completed: {formatClaimDate(claim.completedAt)} | Queued: {formatClaimDate(claim.createdAt)}
                       {claim.decidedAt ? ` | Decided: ${formatClaimDate(claim.decidedAt)}` : ""}
                     </p>
@@ -257,7 +271,7 @@ function ClaimDecisionForm({
     <>
       <DialogHeader>
         <DialogTitle>{declining ? "Decline claim" : "Grant reward"}</DialogTitle>
-        <DialogDescription className="text-copy-60">
+        <DialogDescription className="break-words text-copy-60">
           {claimDecisionSummary({
             decision: target.decision,
             learnerName: target.claim.learnerName,

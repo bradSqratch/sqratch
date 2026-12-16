@@ -299,6 +299,14 @@ export async function brandConversionsGetImpl(
 
   const fallbackOrderCount = countFallbackOrders(rows, dateBasis);
 
+  // Every order SQRATCH holds for this period, by provider (attributed or not), so the page
+  // can tell "no orders matched a click" apart from "this provider can't be attributed yet".
+  const storeOrderCounts = new Map<string, number>();
+  for (const row of rows) storeOrderCounts.set(row.provider, (storeOrderCounts.get(row.provider) ?? 0) + 1);
+  const storeOrdersByProvider = [...storeOrderCounts.entries()]
+    .map(([id, orders]) => ({ id, orders }))
+    .sort((a, b) => b.orders - a.orders || a.id.localeCompare(b.id));
+
   return NextResponse.json({
     data: {
       range: { start: range.range.start.toISOString(), end: range.range.end.toISOString() },
@@ -316,6 +324,7 @@ export async function brandConversionsGetImpl(
         },
       }),
       ...enriched,
+      storeOrdersByProvider,
       dailyTrend,
     },
   });

@@ -1,20 +1,19 @@
 "use client";
 
+import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   type ReactNode,
   use,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { toast } from "sonner";
-import {
-  LessonProductLinksSection,
-  type LessonProductLinkItem,
-} from "@/components/creator/lesson-product-links-section";
-import { LessonCheckpointEditor } from "@/components/creator/lesson-checkpoint-editor";
+import type { LessonProductLinkItem } from "@/components/creator/lesson-product-links-section";
 import { CreatorPageShell } from "@/components/creator/page-shell";
 import {
   deleteUploadedAsset,
@@ -28,6 +27,7 @@ import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { summarizeLesson } from "@/lib/creator-lesson-summary";
 import {
   requestLessonVideoUploadAuthorization,
   uploadFileToSignedStorage,
@@ -37,6 +37,39 @@ import {
   hasAllowedVideoExtension,
   isAllowedVideoMimeType,
 } from "@/lib/video-upload-config";
+
+function EditorSkeleton({ label }: { label: string }) {
+  return (
+    <div
+      aria-busy="true"
+      className="rounded-2xl border border-edge/10 bg-inset/20 p-4 text-sm text-copy-65"
+    >
+      {label}
+    </div>
+  );
+}
+
+// Heavy editors load on demand; they stay client-only because they fetch their own data.
+const LessonProductLinksSection = dynamic(
+  () =>
+    import("@/components/creator/lesson-product-links-section").then(
+      (module) => module.LessonProductLinksSection,
+    ),
+  {
+    ssr: false,
+    loading: () => <EditorSkeleton label="Loading product links..." />,
+  },
+);
+const LessonCheckpointEditor = dynamic(
+  () =>
+    import("@/components/creator/lesson-checkpoint-editor").then(
+      (module) => module.LessonCheckpointEditor,
+    ),
+  {
+    ssr: false,
+    loading: () => <EditorSkeleton label="Loading checkpoint settings..." />,
+  },
+);
 
 type Lesson = {
   id: string;
@@ -365,25 +398,22 @@ export default function CreatorCourseLessonsPage({
     <CreatorPageShell
       title={data ? `${data.course.title} Lessons` : "Manage Lessons"}
       description="Choose between YouTube and uploaded video sources for each lesson, update the lesson metadata inline, and attach store products that should appear on the public lesson page."
+      actions={
+        data ? (
+          <Button
+            asChild
+            variant="outline"
+            className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+          >
+            <Link
+              href={`/dashboard/creator/experiences/${data.course.experience.id}/courses`}
+            >
+              Back to courses
+            </Link>
+          </Button>
+        ) : null
+      }
     >
-      <PageCard>
-        <h2 className="text-xl font-semibold">Add lesson</h2>
-        <p className="mt-2 text-sm text-copy-60">
-          Lessons are attached to this course. Create them here and control
-          their display order inside the course.
-        </p>
-        <LessonEditor
-          draft={draft}
-          onChange={setDraft}
-          submitLabel={saving ? "Creating..." : "Create lesson"}
-          onSubmit={() => void createLesson()}
-          operation={operation?.key === "new" ? operation : null}
-          busy={isMutating}
-          onCancelUpload={cancelUpload}
-          onValidationError={setError}
-        />
-      </PageCard>
-
       {error ? (
         <PageCard>
           <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
@@ -404,6 +434,7 @@ export default function CreatorCourseLessonsPage({
             <EditableLessonCard
               key={lesson.id}
               lesson={lesson}
+              courseAccess={data.course.access}
               saving={savingId === lesson.id}
               deleting={deletingId === lesson.id}
               disabled={isMutating}
@@ -417,12 +448,31 @@ export default function CreatorCourseLessonsPage({
           ))}
         </div>
       )}
+
+      <PageCard>
+        <h2 className="text-xl font-semibold">Add lesson</h2>
+        <p className="mt-2 text-sm text-copy-60">
+          Lessons are attached to this course. Create them here and control
+          their display order inside the course.
+        </p>
+        <LessonEditor
+          draft={draft}
+          onChange={setDraft}
+          submitLabel={saving ? "Creating..." : "Create lesson"}
+          onSubmit={() => void createLesson()}
+          operation={operation?.key === "new" ? operation : null}
+          busy={isMutating}
+          onCancelUpload={cancelUpload}
+          onValidationError={setError}
+        />
+      </PageCard>
     </CreatorPageShell>
   );
 }
 
 function EditableLessonCard({
   lesson,
+  courseAccess,
   saving,
   deleting,
   disabled,
@@ -434,6 +484,7 @@ function EditableLessonCard({
   onValidationError,
 }: {
   lesson: Lesson;
+  courseAccess: "PUBLIC" | "PRIVATE";
   saving: boolean;
   deleting: boolean;
   disabled: boolean;
@@ -478,10 +529,39 @@ function EditableLessonCard({
   }, [savedDraft]);
 
   useUnsavedChanges(isLessonDraftDirty(draft, savedDraft));
+  const summary = summarizeLesson(lesson, courseAccess);
 
   return (
     <PageCard>
       <div className="space-y-5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h2 className="min-w-0 break-words text-lg font-semibold text-ink">
+            {lesson.title}
+          </h2>
+          <ul
+            aria-label={`Summary for ${lesson.title}`}
+            className="flex flex-wrap items-center gap-1.5 text-xs text-copy-70"
+          >
+            <li className="rounded-full border border-edge/15 bg-inset/20 px-2.5 py-1">
+              {summary.accessLabel}
+            </li>
+            <li className="rounded-full border border-edge/15 bg-inset/20 px-2.5 py-1 tabular-nums">
+              {summary.pointsLabel}
+            </li>
+            <li className="rounded-full border border-edge/15 bg-inset/20 px-2.5 py-1 tabular-nums">
+              {summary.productsLabel}
+            </li>
+            <li
+              className={
+                summary.checkpoint
+                  ? "rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-emerald-700 dark:text-emerald-300"
+                  : "rounded-full border border-edge/15 bg-inset/20 px-2.5 py-1"
+              }
+            >
+              {summary.checkpointLabel}
+            </li>
+          </ul>
+        </div>
         <LessonEditor
           draft={draft}
           onChange={setDraft}
@@ -548,6 +628,9 @@ function LessonEditor({
   onValidationError: (message: string | null) => void;
   secondaryAction?: ReactNode;
 }) {
+  const videoSourceId = useId();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   return (
     <div className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-2">
@@ -614,7 +697,12 @@ function LessonEditor({
       />
 
       <div className="grid gap-4 lg:grid-cols-2">
+        <div className="space-y-2">
+        <label htmlFor={videoSourceId} className="block text-sm text-copy-70">
+          Video source
+        </label>
         <select
+          id={videoSourceId}
           value={draft.videoSource}
           disabled={busy}
           onChange={(event) =>
@@ -639,6 +727,7 @@ function LessonEditor({
           <option value="YOUTUBE">YouTube</option>
           <option value="UPLOAD">Uploaded video</option>
         </select>
+        </div>
 
         {draft.videoSource === "YOUTUBE" ? (
           <Input
@@ -653,6 +742,7 @@ function LessonEditor({
         ) : (
           <div className="space-y-2">
             <Input
+              ref={fileInputRef}
               type="file"
               disabled={busy}
               accept=".mp4,.mov,.webm,.mpeg,.mpg,.m4v,video/mp4,video/webm,video/quicktime,video/mpeg,video/x-m4v"
@@ -678,9 +768,27 @@ function LessonEditor({
               MP4, MOV, WEBM, MPEG, M4V up to 250 MB.
             </p>
             {draft.file ? (
-              <p className="text-sm text-copy-65">
-                Selected: {draft.file.name} ({formatFileSize(draft.file.size)})
-              </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <p className="min-w-0 break-words text-sm text-copy-65">
+                  Selected: {draft.file.name} ({formatFileSize(draft.file.size)})
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    if (fileInputRef.current) {
+                      fileInputRef.current.value = "";
+                    }
+                    onValidationError(null);
+                    onChange({ ...draft, file: null });
+                  }}
+                  className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+                >
+                  Remove selected
+                </Button>
+              </div>
             ) : null}
           </div>
         )}

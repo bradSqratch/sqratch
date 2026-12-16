@@ -3,7 +3,7 @@
 import { LogOut } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 
 import {
   Sidebar,
@@ -21,7 +21,7 @@ import {
   SidebarHeader,
 } from "@/components/ui/sidebar";
 import { NavUser } from "@/components/nav-user";
-import { getNavSet, type NavItem, type NavRole } from "@/lib/dashboard-nav";
+import { activeChildUrl, getNavSet, type NavItem, type NavRole } from "@/lib/dashboard-nav";
 import { toast } from "sonner";
 
 function isItemActive(pathname: string, url: string) {
@@ -48,14 +48,23 @@ function Section({
       <SidebarGroupContent>
         <SidebarMenu className="space-y-1">
           {items.map((item) => {
-            const isActive = isItemActive(pathname, item.url);
+            const isActive =
+              isItemActive(pathname, item.url) ||
+              (item.alsoActiveFor ?? []).some((url) => isItemActive(pathname, url));
+            const currentChildUrl = item.children?.length
+              ? activeChildUrl(pathname, item.children)
+              : null;
+            // Only the current destination is highlighted. A group whose child is current keeps
+            // aria-current (it is an ancestor) and a quieter border, but not the active fill.
+            const isAncestorOfCurrent = isActive && currentChildUrl !== null;
 
             return (
               <SidebarMenuItem key={item.title}>
                 <SidebarMenuButton
                   asChild
-                  isActive={isActive}
-                  className="group rounded-lg border border-transparent text-copy-90 transition-[background-color,color,border-color,box-shadow] duration-200 hover:border-sidebar-border hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar data-[active=true]:border-sidebar-border motion-reduce:transition-none dark:hover:border-edge/20 dark:hover:bg-blue-950/10 dark:hover:backdrop-blur-sm dark:hover:shadow-lg dark:hover:shadow-blue-600/20"
+                  isActive={isActive && !isAncestorOfCurrent}
+                  data-ancestor={isAncestorOfCurrent ? "true" : undefined}
+                  className="group rounded-lg border border-transparent data-[ancestor=true]:border-sidebar-border/60 text-copy-90 transition-[background-color,color,border-color,box-shadow] duration-200 hover:border-sidebar-border hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar data-[active=true]:border-sidebar-border motion-reduce:transition-none dark:hover:border-edge/20 dark:hover:bg-blue-950/10 dark:hover:backdrop-blur-sm dark:hover:shadow-lg dark:hover:shadow-blue-600/20"
                 >
                   <Link
                     href={item.url}
@@ -73,7 +82,7 @@ function Section({
                 {item.children?.length ? (
                   <SidebarMenuSub>
                     {item.children.map((child) => {
-                      const childActive = isItemActive(pathname, child.url);
+                      const childActive = child.url === currentChildUrl;
                       return (
                         <SidebarMenuSubItem key={child.title}>
                           <SidebarMenuSubButton asChild isActive={childActive}>
@@ -104,7 +113,6 @@ function Section({
 }
 
 export function AppSidebar() {
-  const router = useRouter();
   const { data: session } = useSession();
 
   const role = (session?.user?.role ?? "USER") as NavRole;
@@ -122,7 +130,7 @@ export function AppSidebar() {
   const logout = async () => {
     try {
       await signOut({ callbackUrl: "/login" });
-      toast.success("Successfully logged out", { description: "Logout" });
+      toast.success("Logged out");
     } catch (error) {
       console.error("Error during logout:", error);
       toast.error("Error during logout", {
@@ -133,10 +141,7 @@ export function AppSidebar() {
 
   return (
     <Sidebar className="border-r border-sidebar-border bg-sidebar dark:bg-[#070A1A]/75 backdrop-blur-xl">
-      <SidebarHeader
-        onClick={() => router.push("/dashboard")}
-        className="text-ink bg-transparent cursor-pointer rounded-lg mx-2 mt-2"
-      >
+      <SidebarHeader className="text-ink bg-transparent rounded-lg mx-2 mt-2">
         <NavUser user={data.user} />
       </SidebarHeader>
 

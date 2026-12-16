@@ -27,7 +27,7 @@ export function ExperienceLearnClient({
 }: {
   experienceSlug: string;
 }) {
-  const { data, loading, error } = useExperience(experienceSlug);
+  const { data, loading, error, reload } = useExperience(experienceSlug);
   const [progress, setProgress] = useState<ProgressResponse | null>(null);
   const [progressError, setProgressError] = useState<string | null>(null);
 
@@ -50,7 +50,12 @@ export function ExperienceLearnClient({
   }
 
   if (error || !data) {
-    return <ErrorView message={error || "Experience not found."} />;
+    return <ErrorView
+        message={error || "Experience not found."}
+        onRetry={reload}
+        href={`/x/${experienceSlug}`}
+        backLabel="Back to experience"
+      />;
   }
 
   const progressByCourse = new Map(

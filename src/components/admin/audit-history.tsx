@@ -58,21 +58,68 @@ export function describeAuditState(state: Record<string, unknown> | null) {
   return parts.length ? parts.join(", ") : "none";
 }
 
+/** Copies an ID to the clipboard and reports the outcome inline. */
+function CopyIdButton({ value, label }: { value: string; label: string }) {
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setStatus("copied");
+    } catch {
+      setStatus("failed");
+    }
+  }
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label={`Copy ${label}`}
+        className="h-6 rounded-full border-edge/15 bg-transparent px-2.5 text-[11px] text-ink hover:bg-glass-10"
+        onClick={() => void copy()}
+      >
+        Copy
+      </Button>
+      {status === "copied" ? <span role="status" className="text-[11px] text-emerald-700 dark:text-emerald-200">Copied</span> : null}
+      {status === "failed" ? <span role="status" className="text-[11px] text-amber-700 dark:text-amber-200">Couldn&apos;t copy</span> : null}
+    </span>
+  );
+}
+
 export function AuditEventRow({ event, showTarget = false }: { event: AuditEventView; showTarget?: boolean }) {
   return (
-    <li className="space-y-1 rounded-xl border border-edge/10 bg-inset/20 px-4 py-3 text-sm">
+    <li className="min-w-0 space-y-1 rounded-xl border border-edge/15 bg-inset/20 px-4 py-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium text-ink">{auditActionLabel(event.action)}</span>
-        <span className="text-xs text-copy-50">{new Date(event.createdAt).toLocaleString()}</span>
+        <span className="min-w-0 break-words font-medium text-ink">{auditActionLabel(event.action)}</span>
+        <span className="text-xs text-copy-60">{new Date(event.createdAt).toLocaleString()}</span>
       </div>
-      <p className="text-xs text-copy-60">
-        By {event.actor.name || "Unnamed or deleted user"} ({event.actor.id})
-        {showTarget ? ` · ${auditTargetLabel(event.targetType)} ${event.targetId}` : ""}
-      </p>
-      <p className="text-xs text-copy-60">
+      <p className="min-w-0 break-words text-xs text-copy-60">By {event.actor.name || "Unnamed or deleted user"}</p>
+      <p className="min-w-0 break-words text-xs text-copy-60">
         {describeAuditState(event.before)} {"->"} {describeAuditState(event.after)}
       </p>
-      {event.reason ? <p className="text-xs text-copy-65">Reason: {event.reason}</p> : null}
+      {event.reason ? <p className="min-w-0 break-words whitespace-pre-wrap text-xs text-copy-65">Reason: {event.reason}</p> : null}
+      <details className="pt-1 text-xs text-copy-60">
+        <summary className="cursor-pointer rounded-sm text-copy-65 hover:text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
+          Audit details
+        </summary>
+        <div className="mt-2 space-y-2">
+          <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+            <span className="shrink-0">Actor ID</span>
+            <code className="min-w-0 break-all font-mono text-[11px] text-copy-75">{event.actor.id}</code>
+            <CopyIdButton value={event.actor.id} label="actor ID" />
+          </div>
+          {showTarget ? (
+            <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+              <span className="shrink-0">{auditTargetLabel(event.targetType)} ID</span>
+              <code className="min-w-0 break-all font-mono text-[11px] text-copy-75">{event.targetId}</code>
+              <CopyIdButton value={event.targetId} label="target ID" />
+            </div>
+          ) : null}
+        </div>
+      </details>
     </li>
   );
 }

@@ -15,6 +15,7 @@ import {
   QrCode,
   Settings,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
   BookOpen,
   Store,
@@ -32,27 +33,30 @@ export type NavItem = {
   icon: LucideIcon;
   /** One-click secondary destinations rendered under the parent item. */
   children?: NavItem[];
+  /**
+   * Extra path prefixes that also mark this item as the current one, for a page
+   * that belongs to it but lives outside its own URL (for example the Shopify
+   * connection page is part of Store).
+   */
+  alsoActiveFor?: string[];
 };
 
 export type NavSet = { label: string; items: NavItem[] };
 
-// Every role ends with the same account entry. /profile is the account page;
-// /support is the shared help/contact page (outside the dashboard shell).
+// Every role ends with the account entry. /profile is the personal account
+// (sign-in, email, picture); it is not Brand settings.
 const account: NavItem = {
-  title: "Account and Help",
+  title: "Profile and security",
   url: "/profile",
   icon: User,
-  children: [{ title: "Help and support", url: "/support", icon: HelpCircle }],
 };
 
 // Creators, brands and administrators still hold a points account: keep it one click away
-// under their account entry instead of dropping the link.
+// under their account entry. It reads "My points" so it never competes with the Brand's own
+// "Rewards" (the offers the Brand gives away).
 const accountWithPoints: NavItem = {
   ...account,
-  children: [
-    { title: "Points and Rewards", url: "/dashboard/points", icon: Coins },
-    ...(account.children ?? []),
-  ],
+  children: [{ title: "My points", url: "/dashboard/points", icon: Coins }],
 };
 
 const overview: NavItem = {
@@ -108,12 +112,19 @@ const NAV_SETS: Record<NavRole, NavSet> = {
         url: "/dashboard/brand/commerce",
         icon: Store,
         children: [
+          {
+            title: "Store",
+            url: "/dashboard/brand/commerce",
+            icon: Store,
+            alsoActiveFor: ["/dashboard/brand/shopify"],
+          },
           { title: "Products", url: "/dashboard/brand/products", icon: Package },
+          { title: "Orders", url: "/dashboard/brand/commerce/orders", icon: ShoppingBag },
         ],
       },
       { title: "Rewards", url: "/dashboard/brand/rewards", icon: Gift },
       { title: "Analytics", url: "/dashboard/brand/analytics", icon: BarChart3 },
-      { title: "Settings", url: "/dashboard/brand/profile", icon: Settings },
+      { title: "Brand settings", url: "/dashboard/brand/profile", icon: Settings },
       accountWithPoints,
     ],
   },
@@ -155,4 +166,25 @@ export function getNavSet(role: NavRole): NavSet {
 
 export function allNavSets(): Record<NavRole, NavSet> {
   return NAV_SETS;
+}
+
+function pathMatches(pathname: string, url: string) {
+  return pathname === url || pathname.startsWith(`${url}/`);
+}
+
+/**
+ * The one child to highlight for the current path. The longest matching URL wins,
+ * so on /dashboard/brand/commerce/orders only Orders is current, never Store as
+ * well; Store matches its own page and any path listed in its `alsoActiveFor`.
+ */
+export function activeChildUrl(pathname: string, children: readonly NavItem[]): string | null {
+  let best: { url: string; length: number } | null = null;
+  for (const child of children) {
+    const candidates = [child.url, ...(child.alsoActiveFor ?? [])];
+    for (const candidate of candidates) {
+      if (!pathMatches(pathname, candidate)) continue;
+      if (!best || candidate.length > best.length) best = { url: child.url, length: candidate.length };
+    }
+  }
+  return best?.url ?? null;
 }

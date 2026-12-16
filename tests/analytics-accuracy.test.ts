@@ -125,6 +125,7 @@ test("the creator engagement route uses the strict UTC resolver and never falls 
   assert.doesNotMatch(route, /setHours|new Date\(dateFrom\)|new Date\(dateTo\)/);
   assert.doesNotMatch(route, /start \|\| end|start \? \{/);
   const page = readFileSync("src/app/(withSidebar)/dashboard/creator/analytics/page.tsx", "utf8");
-  assert.match(page, /Lessons first completed in period/);
+  assert.match(page, /label="Earned lesson completions"/);
+  assert.match(page, /label="Video finishes"/);
   assert.doesNotMatch(page, /label="Completed lessons"/);
 });

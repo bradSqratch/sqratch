@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CreatorPageShell } from "@/components/creator/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard } from "@/components/experience/experience-shell";
@@ -23,32 +23,37 @@ type ExperienceListItem = {
   };
 };
 
+const STATUS_LABELS: Record<ExperienceListItem["status"], string> = {
+  DRAFT: "Draft",
+  PUBLISHED: "Published",
+};
+
 export default function CreatorExperiencesPage() {
   const [experiences, setExperiences] = useState<ExperienceListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    async function load() {
-      setLoading(true);
-      setError(null);
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
 
-      try {
-        const data = await fetchJson<ExperienceListItem[]>(
-          "/api/creator/experiences",
-        );
-        setExperiences(data);
-      } catch (loadError) {
-        setError(
-          getErrorMessage(loadError, "Failed to load creator experiences."),
-        );
-      } finally {
-        setLoading(false);
-      }
+    try {
+      const data = await fetchJson<ExperienceListItem[]>(
+        "/api/creator/experiences",
+      );
+      setExperiences(data);
+    } catch (loadError) {
+      setError(
+        getErrorMessage(loadError, "Failed to load creator experiences."),
+      );
+    } finally {
+      setLoading(false);
     }
-
-    void load();
   }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   return (
     <CreatorPageShell
@@ -70,6 +75,14 @@ export default function CreatorExperiencesPage() {
       ) : error ? (
         <PageCard>
           <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void load()}
+            className="mt-4 rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+          >
+            Retry
+          </Button>
         </PageCard>
       ) : experiences.length === 0 ? (
         <PageCard>
@@ -86,7 +99,7 @@ export default function CreatorExperiencesPage() {
                   <div className="flex flex-wrap items-center gap-3">
                     <h2 className="text-2xl font-semibold">{experience.title}</h2>
                     <span className="rounded-full border border-edge/10 px-3 py-1 text-xs text-copy-60">
-                      {experience.status}
+                      {STATUS_LABELS[experience.status]}
                     </span>
                   </div>
                   <p className="mt-2 text-sm text-copy-55">/{experience.slug}</p>

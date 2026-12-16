@@ -98,6 +98,48 @@ function formatDateTime(value: string) {
   return shortDateFormatter.format(new Date(value));
 }
 
+/** Shared control styling so create and edit forms read as one system. */
+const fieldInputClass =
+  "h-9 rounded-lg border-edge/15 bg-inset/20 text-sm text-ink placeholder:text-copy-35 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+const fieldSelectClass =
+  "block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+
+function ChevronIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55"
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+function PasswordVisibilityIcon({ visible }: { visible: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="size-4"
+    >
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+      <circle cx="12" cy="12" r="3" />
+      {visible ? null : <path d="m3 3 18 18" />}
+    </svg>
+  );
+}
+
 function MembershipBadges({ user }: { user: UserRecord }) {
   const [fullBrands, setFullBrands] = useState<UserRecord["brands"] | null>(
     null,
@@ -136,19 +178,19 @@ function MembershipBadges({ user }: { user: UserRecord }) {
   }, [user.hasCreatorProfile, shownBrands]);
 
   if (memberships.length === 0) {
-    return <span className="text-sm text-copy-35">None</span>;
+    return <span className="text-sm text-copy-60">None</span>;
   }
 
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         {total > 0 && (
-          <span className="text-xs text-copy-55">Brands: {total}</span>
+          <span className="text-xs text-copy-60">Brands: {total}</span>
         )}
         {memberships.map((label, index) => (
           <span
             key={`${label}-${index}`}
-            className="rounded-full border border-edge/10 bg-white/[0.03] px-3 py-1 text-xs text-copy-75"
+            className="rounded-full border border-edge/15 bg-glass-5 px-3 py-1 text-xs text-copy-75"
           >
             {label}
           </span>
@@ -191,6 +233,7 @@ export default function AdminUserManagementPage() {
   const [transferring, setTransferring] = useState(false);
   const [transferError, setTransferError] = useState<string | null>(null);
   const [resendingId, setResendingId] = useState<string | null>(null);
+  const [showCreatePassword, setShowCreatePassword] = useState(false);
   const editingUser = editForm
     ? users.find((user) => user.id === editForm.id) ?? null
     : null;
@@ -258,6 +301,7 @@ export default function AdminUserManagementPage() {
             },
       );
       setCreateOpen(false);
+      setShowCreatePassword(false);
       setCreateForm(emptyCreateForm);
       await loadUsers(query);
     } catch (createError) {
@@ -399,7 +443,7 @@ export default function AdminUserManagementPage() {
 
   return (
     <div className="space-y-6 p-6 text-ink sm:p-8">
-      <div className="rounded-[28px] border border-border dark:border-[#28456C] bg-card dark:bg-[#0B183D]/90 px-6 py-7 shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_20px_80px_rgba(0,0,0,0.35)] sm:px-8">
+      <div className="rounded-[28px] border border-edge/15 bg-card px-6 py-7 shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_20px_80px_rgba(0,0,0,0.35)] sm:px-8">
         <div className="flex flex-col gap-4 border-b border-edge/10 pb-6 xl:flex-row xl:items-center xl:justify-between">
           <div className="space-y-1">
             <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight">
@@ -416,12 +460,12 @@ export default function AdminUserManagementPage() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search by name or email"
-              className="h-10 w-full border-edge/10 bg-white/[0.04] text-ink placeholder:text-copy-35 sm:w-72"
+              className={`w-full sm:w-72 ${fieldInputClass}`}
             />
             <Button
               type="button"
               onClick={() => setCreateOpen(true)}
-              className="h-10 rounded-xl bg-[#4EA3FF] px-5 text-white hover:bg-[#4098f7]"
+              className="h-10 rounded-xl px-5"
             >
               Create User
             </Button>
@@ -454,10 +498,10 @@ export default function AdminUserManagementPage() {
           </div>
         )}
 
-        <div className="mt-6 overflow-hidden rounded-2xl border border-edge/10">
+        <div className="mt-6 overflow-hidden rounded-2xl border border-edge/15">
           <Table className="min-w-[1040px] bg-transparent text-ink">
             <TableHeader className="[&_tr]:border-edge/10">
-              <TableRow className="border-edge/10 bg-white/[0.02] hover:bg-white/[0.02]">
+              <TableRow className="border-edge/10 bg-glass-5 hover:bg-glass-5">
                 <TableHead className="px-4 py-4 text-sm font-medium text-copy-75">
                   Name
                 </TableHead>
@@ -504,7 +548,7 @@ export default function AdminUserManagementPage() {
                 users.map((user) => (
                   <TableRow
                     key={user.id}
-                    className="border-edge/10 text-copy-90 hover:bg-white/[0.03]"
+                    className="border-edge/10 text-copy-90 hover:bg-glass-5"
                   >
                     <TableCell className="px-4 py-4 text-base font-medium text-ink">
                       {user.name || "Unnamed user"}
@@ -526,7 +570,7 @@ export default function AdminUserManagementPage() {
                         className={`rounded-full border px-3 py-1 text-xs ${
                           user.isActive
                             ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200"
-                            : "border-edge/10 bg-white/[0.04] text-copy-65"
+                            : "border-edge/15 bg-glass-5 text-copy-65"
                         }`}
                       >
                         {user.isActive ? "Active" : "Disabled"}
@@ -543,7 +587,7 @@ export default function AdminUserManagementPage() {
                           <Button
                             type="button"
                             variant="outline"
-                            className="h-8 rounded-xl border-border dark:border-[#35507D] bg-transparent px-5 text-ink hover:bg-white/[0.06] hover:text-ink"
+                            className="h-8 rounded-xl border-edge/15 bg-transparent px-5 text-ink hover:bg-glass-10 hover:text-ink"
                             disabled={resendingId === user.id}
                             onClick={() => void handleResendVerification(user)}
                           >
@@ -553,7 +597,7 @@ export default function AdminUserManagementPage() {
                         <Button
                           type="button"
                           variant="outline"
-                          className="h-8 rounded-xl border-border dark:border-[#35507D] bg-transparent px-5 text-ink hover:bg-white/[0.06] hover:text-ink"
+                          className="h-8 rounded-xl border-edge/15 bg-transparent px-5 text-ink hover:bg-glass-10 hover:text-ink"
                           onClick={() =>
                             setEditForm({
                               id: user.id,
@@ -569,7 +613,7 @@ export default function AdminUserManagementPage() {
                         <Button
                           type="button"
                           variant="destructive"
-                          className="h-8 rounded-xl bg-[#C85A63] px-5 text-white hover:bg-[#b94b54]"
+                          className="h-8 rounded-xl px-5"
                           onClick={() => setDeleteTarget(user)}
                         >
                           Delete
@@ -584,8 +628,14 @@ export default function AdminUserManagementPage() {
         </div>
       </div>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="border-edge/10 bg-card dark:bg-[#0B183D] text-ink sm:max-w-xl">
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) setShowCreatePassword(false);
+        }}
+      >
+        <DialogContent className="border-edge/15 bg-card text-ink sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Create User</DialogTitle>
             <DialogDescription className="text-copy-60">
@@ -605,7 +655,7 @@ export default function AdminUserManagementPage() {
                     name: event.target.value,
                   }))
                 }
-                className="border-edge/10 bg-white/[0.04] text-ink"
+                className={fieldInputClass}
               />
             </div>
 
@@ -621,45 +671,62 @@ export default function AdminUserManagementPage() {
                     email: event.target.value,
                   }))
                 }
-                className="border-edge/10 bg-white/[0.04] text-ink"
+                className={fieldInputClass}
               />
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="create-password">Password</Label>
-              <Input
-                id="create-password"
-                type="password"
-                value={createForm.password}
-                onChange={(event) =>
-                  setCreateForm((current) => ({
-                    ...current,
-                    password: event.target.value,
-                  }))
-                }
-                className="border-edge/10 bg-white/[0.04] text-ink"
-              />
+              <div className="relative">
+                <Input
+                  id="create-password"
+                  type={showCreatePassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={createForm.password}
+                  onChange={(event) =>
+                    setCreateForm((current) => ({
+                      ...current,
+                      password: event.target.value,
+                    }))
+                  }
+                  className={`pr-11 ${fieldInputClass}`}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={showCreatePassword ? "Hide password" : "Show password"}
+                  aria-pressed={showCreatePassword}
+                  onClick={() => setShowCreatePassword((current) => !current)}
+                  className="absolute top-1/2 right-1 size-7 -translate-y-1/2 text-copy-65 hover:text-ink"
+                >
+                  <PasswordVisibilityIcon visible={showCreatePassword} />
+                </Button>
+              </div>
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="create-role">Role</Label>
-              <select
-                id="create-role"
-                value={createForm.role}
-                onChange={(event) =>
-                  setCreateForm((current) => ({
-                    ...current,
-                    role: event.target.value as UserRole,
-                  }))
-                }
-                className="h-10 rounded-md border border-edge/10 bg-white/[0.04] px-3 text-sm text-ink outline-none"
-              >
-                {roles.map((role) => (
-                  <option key={role} value={role} className="bg-popover text-popover-foreground">
-                    {role}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <select
+                  id="create-role"
+                  value={createForm.role}
+                  onChange={(event) =>
+                    setCreateForm((current) => ({
+                      ...current,
+                      role: event.target.value as UserRole,
+                    }))
+                  }
+                  className={fieldSelectClass}
+                >
+                  {roles.map((role) => (
+                    <option key={role} value={role} className="bg-popover text-popover-foreground">
+                      {role}
+                    </option>
+                  ))}
+                </select>
+                <ChevronIcon />
+              </div>
             </div>
           </div>
 
@@ -667,14 +734,16 @@ export default function AdminUserManagementPage() {
             <Button
               type="button"
               variant="outline"
-              className="border-edge/10 bg-transparent text-ink hover:bg-glass-10"
-              onClick={() => setCreateOpen(false)}
+              className="border-edge/15 bg-transparent text-ink hover:bg-glass-10"
+              onClick={() => {
+                setCreateOpen(false);
+                setShowCreatePassword(false);
+              }}
             >
               Cancel
             </Button>
             <Button
               type="button"
-              className="bg-[#4EA3FF] text-white hover:bg-[#4098f7]"
               disabled={submitting}
               onClick={() => void handleCreateUser()}
             >
@@ -688,7 +757,7 @@ export default function AdminUserManagementPage() {
         open={Boolean(editForm)}
         onOpenChange={(open) => !open && setEditForm(null)}
       >
-        <DialogContent className="border-edge/10 bg-card dark:bg-[#0B183D] text-ink sm:max-w-xl">
+        <DialogContent className="border-edge/15 bg-card text-ink sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Edit User</DialogTitle>
             <DialogDescription className="text-copy-60">
@@ -719,7 +788,7 @@ export default function AdminUserManagementPage() {
                         : current,
                     )
                   }
-                  className="border-edge/10 bg-white/[0.04] text-ink"
+                  className={fieldInputClass}
                 />
               </div>
 
@@ -731,9 +800,9 @@ export default function AdminUserManagementPage() {
                   value={editForm.email}
                   readOnly
                   aria-readonly="true"
-                  className="border-edge/10 bg-white/[0.04] text-copy-70"
+                  className={`${fieldInputClass} text-copy-70`}
                 />
-                <p className="text-xs text-copy-45">
+                <p className="text-xs text-copy-60">
                   {canTransferEmail
                     ? "To change this address, use Transfer email below."
                     : "Admin emails can't be changed from this screen."}
@@ -742,35 +811,41 @@ export default function AdminUserManagementPage() {
 
               <div className="space-y-2">
                 <Label htmlFor="edit-role">Role</Label>
-                <select
-                  id="edit-role"
-                  value={editForm.role}
-                  onChange={(event) =>
-                    setEditForm((current) =>
-                      current
-                        ? {
-                            ...current,
-                            role: event.target.value as UserRole,
-                          }
-                        : current,
-                    )
-                  }
-                  className="h-10 rounded-md border border-edge/10 bg-white/[0.04] px-3 text-sm text-ink outline-none"
-                >
-                  {roles.map((role) => (
-                    <option key={role} value={role} className="bg-popover text-popover-foreground">
-                      {role}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    id="edit-role"
+                    value={editForm.role}
+                    onChange={(event) =>
+                      setEditForm((current) =>
+                        current
+                          ? {
+                              ...current,
+                              role: event.target.value as UserRole,
+                            }
+                          : current,
+                      )
+                    }
+                    className={fieldSelectClass}
+                  >
+                    {roles.map((role) => (
+                      <option key={role} value={role} className="bg-popover text-popover-foreground">
+                        {role}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronIcon />
+                </div>
               </div>
 
-              <div className="space-y-3">
-                <Label>Account Status</Label>
+              <div className="space-y-2">
+                <Label id="edit-status-label">Account Status</Label>
                 <Button
                   type="button"
+                  role="switch"
+                  aria-checked={editForm.isActive}
+                  aria-labelledby="edit-status-label"
                   variant="outline"
-                  className={`w-full justify-between border-edge/10 bg-white/[0.04] text-ink hover:bg-glass-10 ${
+                  className={`h-9 w-full justify-between rounded-lg border-edge/15 bg-inset/20 px-3 text-sm hover:bg-glass-10 ${
                     editForm.isActive ? "text-emerald-700 dark:text-emerald-200" : "text-copy-70"
                   }`}
                   onClick={() =>
@@ -785,8 +860,17 @@ export default function AdminUserManagementPage() {
                   }
                 >
                   <span>{editForm.isActive ? "Enabled" : "Disabled"}</span>
-                  <span className="text-xs text-copy-55">
-                    Click to toggle
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-edge/15 transition-colors ${
+                      editForm.isActive ? "bg-emerald-500/60" : "bg-glass-10"
+                    }`}
+                  >
+                    <span
+                      className={`size-3.5 rounded-full bg-card shadow transition-transform ${
+                        editForm.isActive ? "translate-x-4" : "translate-x-0.5"
+                      }`}
+                    />
                   </span>
                 </Button>
               </div>
@@ -795,7 +879,7 @@ export default function AdminUserManagementPage() {
                 <div className="space-y-3 rounded-xl border border-amber-300/20 bg-amber-400/[0.04] p-4">
                   <div>
                     <Label htmlFor="transfer-email">Transfer email</Label>
-                    <p className="mt-1 text-xs leading-5 text-copy-55">
+                    <p className="mt-1 text-xs leading-5 text-copy-60">
                       Moves this account to a new login email. It becomes
                       unverified, is signed out everywhere, and a one-time code
                       is emailed to the new address. The password stays the
@@ -810,7 +894,7 @@ export default function AdminUserManagementPage() {
                       onChange={(event) => setTransferEmail(event.target.value)}
                       aria-invalid={Boolean(transferEmail.trim()) && !transferEmailValid}
                       placeholder="new-owner@example.com"
-                      className="border-edge/10 bg-white/[0.04] text-ink placeholder:text-copy-35"
+                      className={fieldInputClass}
                     />
                     <Button
                       type="button"
@@ -837,7 +921,7 @@ export default function AdminUserManagementPage() {
 
           {editForm && (
             <div className="space-y-2 border-t border-edge/10 pt-4">
-              <p className="text-xs uppercase tracking-[0.18em] text-copy-50">Admin history</p>
+              <p className="text-xs uppercase tracking-[0.18em] text-copy-60">Admin history</p>
               <AuditHistory targetType="USER" targetId={editForm.id} />
             </div>
           )}
@@ -846,14 +930,13 @@ export default function AdminUserManagementPage() {
             <Button
               type="button"
               variant="outline"
-              className="border-edge/10 bg-transparent text-ink hover:bg-glass-10"
+              className="border-edge/15 bg-transparent text-ink hover:bg-glass-10"
               onClick={() => setEditForm(null)}
             >
               Cancel
             </Button>
             <Button
               type="button"
-              className="bg-[#4EA3FF] text-white hover:bg-[#4098f7]"
               disabled={submitting || transferring}
               onClick={() => void handleSaveEdit()}
             >
@@ -867,7 +950,7 @@ export default function AdminUserManagementPage() {
         open={transferConfirmOpen}
         onOpenChange={(open) => !transferring && setTransferConfirmOpen(open)}
       >
-        <AlertDialogContent className="border-edge/10 bg-card dark:bg-[#0B183D] text-ink">
+        <AlertDialogContent className="border-edge/15 bg-card text-ink">
           <AlertDialogHeader>
             <AlertDialogTitle>Transfer this account&apos;s email?</AlertDialogTitle>
             <AlertDialogDescription className="text-copy-60">
@@ -889,7 +972,6 @@ export default function AdminUserManagementPage() {
             </AlertDialogCancel>
             <Button
               type="button"
-              className="bg-[#4EA3FF] text-white hover:bg-[#4098f7]"
               disabled={transferring || submitting}
               onClick={() => void handleTransferEmail()}
             >
@@ -903,7 +985,7 @@ export default function AdminUserManagementPage() {
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
       >
-        <AlertDialogContent className="border-edge/10 bg-card dark:bg-[#0B183D] text-ink">
+        <AlertDialogContent className="border-edge/15 bg-card text-ink">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete user?</AlertDialogTitle>
             <AlertDialogDescription className="text-copy-60">
@@ -917,7 +999,7 @@ export default function AdminUserManagementPage() {
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
-              className="bg-[#C85A63] text-white hover:bg-[#b94b54]"
+              className="bg-destructive text-white hover:bg-destructive/90"
               onClick={() => void handleDeleteUser()}
             >
               {submitting ? "Deleting..." : "Delete"}

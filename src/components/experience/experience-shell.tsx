@@ -18,6 +18,7 @@ import {
   type ExperienceTab,
 } from "@/components/experience/experience-tabs";
 import type { ExperienceShellData } from "@/components/experience/types";
+import { resolveExperienceGate, type GateSurface } from "@/lib/experience-gate-copy";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { appendCampaignEntryToken } from "@/lib/experience-entry-url";
@@ -30,6 +31,7 @@ type ExperienceShellProps = {
   children: ReactNode;
   actions?: ReactNode;
   hero?: ReactNode;
+  compactLesson?: boolean;
 };
 
 const experienceTabs: Array<{
@@ -50,9 +52,10 @@ export function ExperienceShell({
   children,
   actions,
   hero,
+  compactLesson,
 }: ExperienceShellProps) {
   return (
-    <div className="relative min-h-screen overflow-hidden bg-page text-ink">
+    <div className={cn("relative min-h-screen bg-page text-ink", !compactLesson && "overflow-hidden")}>
       <div className="pointer-events-none absolute inset-0">
         <div className="absolute inset-0 bg-[radial-gradient(1100px_600px_at_50%_10%,rgba(var(--glow-primary-rgb),0.30),rgba(var(--scene-rgb),0)_70%)]" />
         <div className="absolute inset-0 bg-[radial-gradient(900px_520px_at_50%_55%,rgba(var(--glow-primary-rgb),0.13),rgba(var(--scene-rgb),0)_65%)]" />
@@ -66,8 +69,10 @@ export function ExperienceShell({
 
         <main
           className={cn(
-            "mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pb-40 sm:pb-40 lg:pb-44",
-            hero ? "pt-[44px] sm:pt-[52px]" : "pt-28 sm:pt-32",
+            "mx-auto flex w-full max-w-6xl flex-1 flex-col",
+            compactLesson
+              ? "px-3 pb-8 pt-[calc(env(safe-area-inset-top)+4rem)] sm:px-6"
+              : cn("px-6 pb-40 sm:pb-40 lg:pb-44", hero ? "pt-[44px] sm:pt-[52px]" : "pt-28 sm:pt-32"),
           )}
         >
           {experience.isOwnerPreview && (
@@ -75,7 +80,7 @@ export function ExperienceShell({
               Preview: not published
             </div>
           )}
-          {hero ? (
+          {compactLesson ? null : hero ? (
             <section>{hero}</section>
           ) : (
             <section className="grid gap-6 lg:grid-cols-[1.25fr_0.75fr]">
@@ -149,7 +154,9 @@ export function ExperienceShell({
                       </p>
                       <p>
                         {experience.hasUnlockedCampaign
-                          ? "Campaign unlocked"
+                          ? experience.isLoggedIn
+                            ? "Campaign unlocked"
+                            : "Campaign unlocked on this device"
                           : "Campaign unlock required for private content"}
                       </p>
                     </div>
@@ -162,16 +169,17 @@ export function ExperienceShell({
           )}
 
           <TransferPendingNotice className="mt-6" />
-          <div className="mt-8">{children}</div>
+          <div className={compactLesson ? undefined : "mt-8"}>{children}</div>
         </main>
 
-        <div className="pb-36 text-center text-copy-55 sm:pb-36 lg:pb-40">
+        <div className={cn("text-center text-copy-55", compactLesson ? "pb-24 [@media(max-height:680px)]:pb-4" : "pb-36 sm:pb-36 lg:pb-40")}>
           © {new Date().getFullYear()} SQRATCH. All rights reserved.
         </div>
 
         <StickyExperienceTabsNav
           activeTab={activeTab}
           experienceSlug={experience.slug}
+          compact={compactLesson}
         />
       </div>
     </div>
@@ -181,12 +189,14 @@ export function ExperienceShell({
 function StickyExperienceTabsNav({
   activeTab,
   experienceSlug,
+  compact,
 }: {
   activeTab: ExperienceTab;
   experienceSlug: string;
+  compact?: boolean;
 }) {
   return (
-    <div className="fixed inset-x-0 bottom-0 z-30 px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3 sm:px-6 lg:px-8">
+    <div className={cn("fixed inset-x-0 bottom-0 z-30 px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3 sm:px-6 lg:px-8", compact && "pb-[calc(env(safe-area-inset-bottom)+0.375rem)] pt-1 [@media(max-height:680px)]:relative")}>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-[linear-gradient(180deg,rgba(var(--scene-rgb),0),rgba(var(--scene-rgb),0.96))]" />
       <div className="relative mx-auto max-w-xl rounded-[28px] border border-edge/12 bg-[linear-gradient(180deg,rgba(var(--dock-rgb),0.96),rgba(var(--dock-rgb),0.98))] p-2 shadow-[0_-18px_70px_rgba(var(--scene-rgb),0.55)] backdrop-blur-2xl sm:max-w-2xl lg:max-w-3xl">
         <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
@@ -198,7 +208,8 @@ function StickyExperienceTabsNav({
                 key={tabKey}
                 href={experienceTabHref(tabKey, experienceSlug)}
                 className={cn(
-                  "flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-[20px] px-2 text-center text-[11px] font-semibold tracking-[0.04em] transition sm:min-h-[82px] sm:gap-2 sm:text-[12px]",
+                  "flex flex-col items-center justify-center rounded-[20px] text-center text-[11px] font-semibold tracking-[0.04em] transition sm:text-[12px]",
+                  compact ? "min-h-12 gap-0.5 px-1" : "min-h-[72px] gap-1.5 px-2 sm:min-h-[82px] sm:gap-2",
                   isActive
                     ? "bg-glass-12 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                     : "text-copy-52 hover:bg-glass-6 hover:text-copy-78",
@@ -228,15 +239,19 @@ function StickyExperienceTabsNav({
 
 export function GatePanel({
   experience,
-  title,
-  description,
+  surface,
   returnTo,
 }: {
   experience: ExperienceShellData;
-  title: string;
-  description: string;
+  surface: GateSurface;
   returnTo?: string;
 }) {
+  const gate = resolveExperienceGate({
+    isLoggedIn: experience.isLoggedIn,
+    hasUnlockedCampaign: experience.hasUnlockedCampaign,
+    hasRedeemedQrWarning: experience.hasRedeemedQrWarning,
+    surface,
+  });
   const hubHref = `/x/${experience.slug}`;
   const nextHref = normalizeInternalRedirectPath(returnTo, hubHref);
   // Carries the visitor's validated campaign context through login/signup/
@@ -247,8 +262,6 @@ export function GatePanel({
   );
   const loginHref = `/login?next=${encodeURIComponent(returnHref)}`;
   const signupHref = `/signup?next=${encodeURIComponent(returnHref)}`;
-  const canOfferSignup =
-    !experience.isLoggedIn && !experience.hasRedeemedQrWarning;
   // Co-sponsored Experiences must never send a visitor to an arbitrary
   // campaign landing page. The server provides a trusted resolution when one
   // exists; a single campaign is the only safe compatibility fallback.
@@ -260,51 +273,51 @@ export function GatePanel({
     <Card className="rounded-[28px] border border-edge/15 bg-glass-6 text-ink backdrop-blur-xl">
       <CardContent className="space-y-5 p-8">
         <div className="space-y-2">
-          <h2 className="text-2xl font-semibold">{title}</h2>
+          <h2 className="text-2xl font-semibold">{gate.title}</h2>
           <p className="max-w-2xl text-sm leading-6 text-copy-70">
-            {description}
+            {gate.description}
           </p>
         </div>
 
-        {experience.hasRedeemedQrWarning && (
-          <div className="rounded-2xl border border-amber-300/20 bg-amber-400/10 px-4 py-3 text-sm leading-6 text-amber-700 dark:text-amber-100">
-            This QR code is already redeemed. You can log in and browse public
-            content, but you will not earn points or unlock private access from
-            this QR code.
-          </div>
-        )}
-
         <div className="flex flex-wrap gap-3">
-          {!experience.isLoggedIn && (
+          {gate.showLogin && (
             <Button
               asChild
               className="rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
             >
-              <Link href={loginHref}>Log In</Link>
+              <Link href={loginHref}>Log in</Link>
             </Button>
           )}
 
-          {canOfferSignup ? (
+          {gate.showSignup && (
             <Button
               asChild
               variant="outline"
               className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
             >
-              <Link href={signupHref}>Sign Up to Unlock</Link>
+              <Link href={signupHref}>Create account</Link>
             </Button>
-          ) : (
+          )}
+
+          {gate.showCampaignLink && (
             <Button
               asChild
               variant="outline"
               className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
             >
               <Link href={campaignHref}>
-                {experience.hasRedeemedQrWarning
-                  ? "View Campaign"
-                  : campaignId
-                    ? "Unlock Campaign"
-                    : "View Experience"}
+                {campaignId ? "Open campaign" : "View experience"}
               </Link>
+            </Button>
+          )}
+
+          {gate.showKeepBrowsing && (
+            <Button
+              asChild
+              variant="ghost"
+              className="rounded-full text-copy-70 hover:bg-glass-10"
+            >
+              <Link href={hubHref}>Keep browsing</Link>
             </Button>
           )}
         </div>
@@ -327,21 +340,44 @@ export function LoadingView({ label }: { label: string }) {
 export function ErrorView({
   message,
   href = "/",
+  backLabel = "Go Back",
+  onRetry,
 }: {
   message: string;
   href?: string;
+  backLabel?: string;
+  /** Re-run the failed request. A load failure is recoverable, so offer it. */
+  onRetry?: () => void;
 }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-page px-6 text-ink">
       <Card className="w-full max-w-lg rounded-[28px] border border-edge/15 bg-glass-6 text-ink backdrop-blur-xl">
         <CardContent className="space-y-5 p-8 text-center">
-          <p className="text-red-700 dark:text-red-300">{message}</p>
-          <Button
-            asChild
-            className="rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
-          >
-            <Link href={href}>Go Back</Link>
-          </Button>
+          <p role="alert" className="text-amber-700 dark:text-amber-300">
+            {message}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {onRetry ? (
+              <Button
+                type="button"
+                onClick={onRetry}
+                className="rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
+              >
+                Retry
+              </Button>
+            ) : null}
+            <Button
+              asChild
+              variant={onRetry ? "outline" : "default"}
+              className={
+                onRetry
+                  ? "rounded-full"
+                  : "rounded-full border border-[#c73484] bg-[#c73484] text-[#e5e6ea] hover:bg-[#b72f78] hover:text-[#e5e6ea]"
+              }
+            >
+              <Link href={href}>{backLabel}</Link>
+            </Button>
+          </div>
         </CardContent>
       </Card>
     </div>

@@ -47,7 +47,7 @@ export async function transferAnonymousState(input: {
 }): Promise<AnonymousTransferResult> {
   const { userId, userEmail } = input;
   const sessionId = isValidSessionId(input.sessionId) ? input.sessionId : null;
-  const unlockKeys = [
+  const candidateUnlockKeys = [
     ...new Set([...(sessionId ? [sessionId] : []), ...(input.unlockKeys ?? [])]),
   ].filter(isValidSessionId);
 
@@ -66,7 +66,26 @@ export async function transferAnonymousState(input: {
     (expected ? console.warn : console.error)("[anonymous-transfer] step failed; retry required", { scope, code });
   };
 
+  // Bind the session before moving any rows. A partial transfer can be retried
+  // by its claimant, but a later account on the same browser cannot take it over.
+  async function claimSession(id: string) {
+    const result = await prisma.userSession.updateMany({
+      where: { id, OR: [{ userId: null }, { userId }] },
+      data: { userId, lastSeenAt: new Date() },
+    });
+    return result.count > 0;
+  }
+
+  let claimedSession = false;
   if (sessionId) {
+    try {
+      claimedSession = await claimSession(sessionId);
+    } catch (error) {
+      fail("session-link", error);
+    }
+  }
+
+  if (sessionId && claimedSession) {
     try {
       const rows = await prisma.lessonProgress.findMany({
         where: { sessionId },
@@ -88,8 +107,15 @@ export async function transferAnonymousState(input: {
     }
   }
 
-  for (const key of unlockKeys) {
+  for (const key of candidateUnlockKeys) {
     try {
+      if (key === sessionId) {
+        if (!claimedSession) continue;
+      } else if (!await claimSession(key)) {
+        // Legacy unlock keys may predate UserSession. An existing session linked
+        // to someone else can never be treated as one of those legacy keys.
+        if (await prisma.userSession.findUnique({ where: { id: key }, select: { id: true } })) continue;
+      }
       const unlocks = await prisma.campaignUnlock.findMany({
         where: { anonKey: key, userId: null },
         select: { id: true },
@@ -117,17 +143,6 @@ export async function transferAnonymousState(input: {
     );
   } catch (error) {
     fail("settle", error);
-  }
-
-  if (sessionId) {
-    try {
-      await prisma.userSession.updateMany({
-        where: { id: sessionId },
-        data: { userId, lastSeenAt: new Date() },
-      });
-    } catch (error) {
-      fail("session-link", error);
-    }
   }
 
   return result;

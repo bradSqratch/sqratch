@@ -59,6 +59,12 @@ export type ViewerContext = {
 
 export type ExperienceAccessContext = {
   viewer: ViewerContext;
+  /**
+   * True when the request carried a session cookie whose database row no
+   * longer exists. `viewer.sessionId` is then null and callers must mint a
+   * brand-new session (`ensureViewerSession({ forceNew: true })`).
+   */
+  staleSessionCookie?: boolean;
   experience: ExperienceAccessBase;
   campaignIds: string[];
   /**
@@ -232,6 +238,14 @@ export async function getExperienceAccessContextImpl(
   }
   const viewerSession = await deps.getViewerSession(request);
 
+  // A cookie can outlive its UserSession row (cleanup, environment reset).
+  // Such an id must not grant anonymous unlocks or be reused for tracking:
+  // treat the visitor as having no session so the route mints a fresh one.
+  const staleSessionCookie = Boolean(viewer.sessionId) && !viewerSession;
+  const effectiveViewer: ViewerContext = staleSessionCookie
+    ? { ...viewer, sessionId: null }
+    : viewer;
+
   let hasUnlockedCampaign = false;
 
   if (campaignIds.length > 0) {
@@ -247,13 +261,13 @@ export async function getExperienceAccessContextImpl(
       });
 
       hasUnlockedCampaign = Boolean(unlock);
-    } else if (viewer.sessionId) {
+    } else if (effectiveViewer.sessionId) {
       const unlock = await deps.findUnlock({
         where: {
           campaignId: {
             in: campaignIds,
           },
-          anonKey: viewer.sessionId,
+          anonKey: effectiveViewer.sessionId,
           userId: null,
         },
         select: { id: true },
@@ -279,7 +293,8 @@ export async function getExperienceAccessContextImpl(
   });
 
   return {
-    viewer,
+    viewer: effectiveViewer,
+    staleSessionCookie,
     experience,
     campaignIds,
     storedCampaignId: viewerSession?.campaignId ?? null,
@@ -312,8 +327,8 @@ export async function createAnalyticsEvent(options: {
   sessionId?: string | null;
   pagePath?: string | null;
   data?: Record<string, unknown>;
-}) {
-  await prisma.analyticsEvent.create({
+}, db: typeof prisma | Prisma.TransactionClient = prisma) {
+  await db.analyticsEvent.create({
     data: {
       name: options.name,
       brandId: options.brandId || undefined,

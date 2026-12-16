@@ -45,7 +45,7 @@ describe("Brand Analytics — attributed conversions & revenue panel", () => {
   test("3. the campaign dropdown is never forwarded to the conversions request, and the effect does not depend on it", () => {
     const effectStart = source.indexOf("useEffect(() => {\n    const seq = ++conversionRequestSeq.current;");
     assert.ok(effectStart > -1, "conversion effect not found");
-    const effectEnd = source.indexOf("}, [filters.dateFrom, filters.dateTo, dateError, dateBasis]);", effectStart);
+    const effectEnd = source.indexOf("}, [filters.dateFrom, filters.dateTo, dateError, dateBasis, conversionReload]);", effectStart);
     assert.ok(effectEnd > -1, "conversion effect must depend only on the date range and basis, not campaignId");
     const effectBody = source.slice(effectStart, effectEnd);
     assert.doesNotMatch(effectBody, /campaignId/);
@@ -152,7 +152,7 @@ describe("Brand Analytics — attributed conversions & revenue panel", () => {
     assert.match(source, /conversionError/);
     assert.match(source, /const \[conversion, setConversion\]/);
     // Distinct from the pre-existing `error`/`commerceError` state variables.
-    assert.match(source, /const \[error, setError\]/);
+    assert.match(source, /const \[overviewError, setOverviewError\]/);
     assert.match(source, /const \[commerceError, setCommerceError\]/);
   });
 

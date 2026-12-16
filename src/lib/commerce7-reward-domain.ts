@@ -413,3 +413,13 @@ export function commerce7MembershipGuidance(ownership: string | null, otherActiv
   if (ownership !== "SQRATCH_GRANTED") return null;
   return otherActiveClaimsForSameCustomerTag > 0 ? "SHARED_WITH_OTHER_REWARDS" : "SQRATCH_GRANTED";
 }
+/**
+ * Display-only Brand name for a viewer's own claim. Only the Brand's public name is returned (never its id,
+ * merchant account, connection or email), and only when the offer belongs to the Brand the claim was made against.
+ * A mismatch or blank name yields null so the UI falls back gracefully.
+ */
+export function commerce7ClaimBrandName(claim: { brandId: string }, offer: { brandId?: string | null; brand?: { name?: string | null } | null } | null | undefined): string | null {
+  if (!offer || offer.brandId !== claim.brandId) return null;
+  const name = typeof offer.brand?.name === "string" ? offer.brand.name.trim() : "";
+  return name || null;
+}

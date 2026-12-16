@@ -1,13 +1,28 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import axios from "axios";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { learnerHomeSections } from "@/lib/learner-home-view";
+import { formatDuration } from "@/lib/format-duration";
+import { useLatestRequest } from "@/hooks/use-latest-request";
+import { BrandSelector } from "@/components/brand/brand-selector";
+import {
+  expectedBrandHeaders,
+  isBrandContextMismatch,
+  readSummaryBrand,
+  reconcileSummaryBrand,
+} from "@/lib/dashboard-brand-view";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import Papa from "papaparse";
+import {
+  describeConnectionStatus,
+  type StatusConnectionState,
+  type StatusProvider,
+} from "@/lib/commerce/connection-status-view";
 
 // --------------------
 // Types (existing + new)
@@ -26,6 +41,14 @@ type DashboardStats = {
   totalRedemptions: number;
   activeCampaigns: number;
   campaignStats: CampaignStats[];
+};
+
+type CommerceCard = {
+  provider: StatusProvider;
+  status: StatusConnectionState;
+  lastCompletedSyncAt: string | null;
+  syncHistory: "available" | "unavailable";
+  lastAttempt: { status: string; stale?: boolean } | null;
 };
 
 type DashboardSummary = {
@@ -50,11 +73,12 @@ type DashboardSummary = {
   rewards?: { spendablePoints: number; href: string };
 };
 
-function formatPosition(totalSeconds: number) {
-  const seconds = Math.max(0, Math.floor(totalSeconds));
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
-}
+type StatsPeriod = "all" | "month";
+
+const STATS_PERIODS: Array<{ value: StatsPeriod; label: string }> = [
+  { value: "all", label: "All time" },
+  { value: "month", label: "Current month" },
+];
 
 // --------------------
 // Existing UI helpers (unchanged)
@@ -152,12 +176,6 @@ function CampaignCard({
 // --------------------
 // NEW: small reusable card
 // --------------------
-function formatStatusLabel(status?: string | number | null) {
-  if (!status) return "—";
-  const label = String(status).replace(/_/g, " ").toLowerCase();
-  return label.charAt(0).toUpperCase() + label.slice(1);
-}
-
 function SimpleOverviewCard({
   title,
   value,
@@ -214,50 +232,110 @@ export default function DashboardPage() {
   const [allExperiencesError, setAllExperiencesError] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [campaignPeriod, setCampaignPeriod] = useState<StatsPeriod>("all");
+  const beginStatsRequest = useLatestRequest();
+  const beginSummaryRequest = useLatestRequest();
+  const pendingRefreshes = useRef(0);
+  // The brand the numbers on screen were computed for (Brand Admin only).
+  const displayedBrandIdRef = useRef<string | null>(null);
 
   const role = session?.user?.role as Role | undefined;
 
   const fetchStats = useCallback(async () => {
+    // A newer request aborts this one, so a slow older response never overwrites newer data.
+    const request = beginStatsRequest();
     try {
       const currentMonthRes = await axios.get<{ data: DashboardStats }>(
         "/api/dashboard-stats?scope=current-month",
+        { signal: request.signal },
       );
       const allTimeRes = await axios.get<{ data: DashboardStats }>(
         "/api/dashboard-stats?scope=all",
+        { signal: request.signal },
       );
+      if (!request.isCurrent()) return;
 
       setCurrentMonthStats(currentMonthRes.data.data);
       setAllTimeStats(allTimeRes.data.data);
     } catch (err) {
+      if (axios.isCancel(err) || !request.isCurrent()) return;
       console.error("Failed to load dashboard stats", err);
       setErrorMsg("Failed to load admin analytics cards.");
     }
-  }, []);
+  }, [beginStatsRequest]);
 
   const fetchSummary = useCallback(async () => {
+    const request = beginSummaryRequest();
     try {
       const res = await axios.get<{ data: DashboardSummary }>(
         "/api/me/dashboard-summary",
+        { signal: request.signal, headers: expectedBrandHeaders(displayedBrandIdRef.current) },
       );
-      setSummary(res.data.data);
+      if (!request.isCurrent()) return;
+      const incoming = res.data.data;
+      const incomingBrand = readSummaryBrand(incoming);
+      if (
+        reconcileSummaryBrand(displayedBrandIdRef.current, incomingBrand?.id ?? null) === "switched"
+      ) {
+        // The summary is replaced whole, never merged: nothing from the previous brand survives.
+        setErrorMsg(null);
+      }
+      displayedBrandIdRef.current = incomingBrand?.id ?? null;
+      setActiveBrandRequired(false);
+      setSummary(incoming);
       setAllExperiences(null);
     } catch (err) {
+      if (axios.isCancel(err) || !request.isCurrent()) return;
       const responseData = axios.isAxiosError(err)
         ? (err.response?.data as { code?: string } | undefined)
         : undefined;
       if (
         axios.isAxiosError(err) &&
+        isBrandContextMismatch(err.response?.status, responseData)
+      ) {
+        // The active brand changed (for example in another tab): show a loading state, never
+        // the previous brand's numbers, then load the summary for the brand that is now active.
+        displayedBrandIdRef.current = null;
+        setSummary(null);
+        setLoading(true);
+        try {
+          await fetchSummary();
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+      if (
+        axios.isAxiosError(err) &&
         err.response?.status === 409 &&
         responseData?.code === "ACTIVE_BRAND_REQUIRED"
       ) {
+        displayedBrandIdRef.current = null;
+        setSummary(null);
         setActiveBrandRequired(true);
         return;
       }
       console.error("Failed to load dashboard summary", err);
       setErrorMsg("Failed to load dashboard summary.");
     }
-  }, []);
+  }, [beginSummaryRequest]);
+
+  // Re-fetch without blanking the page: existing content stays visible while "Refreshing…" shows.
+  const refresh = useCallback(async () => {
+    pendingRefreshes.current += 1;
+    setRefreshing(true);
+    setErrorMsg(null);
+    try {
+      await Promise.allSettled(
+        role === "ADMIN" ? [fetchStats(), fetchSummary()] : [fetchSummary()],
+      );
+    } finally {
+      pendingRefreshes.current -= 1;
+      if (pendingRefreshes.current === 0) setRefreshing(false);
+    }
+  }, [role, fetchStats, fetchSummary]);
 
   const loadAllExperiences = useCallback(async () => {
     setAllExperiencesLoading(true);
@@ -297,16 +375,25 @@ export default function DashboardPage() {
       jobs.push(fetchStats());
     }
 
-    Promise.allSettled(jobs).finally(() => setLoading(false));
+    // A superseded run (effect re-ran) must not end the loading state early.
+    let active = true;
+    Promise.allSettled(jobs).finally(() => {
+      if (active) setLoading(false);
+    });
 
-    // Keep your refresh for ADMIN stats only
-    if (role === "ADMIN") {
-      const iv = setInterval(() => {
-        fetchStats();
-        fetchSummary();
-      }, 45_000);
-      return () => clearInterval(iv);
-    }
+    // Keep your refresh for ADMIN stats only. Overlapping requests are cancelled by the
+    // latest-request guards, so a slow response can never overwrite newer data.
+    const iv =
+      role === "ADMIN"
+        ? setInterval(() => {
+            void fetchStats();
+            void fetchSummary();
+          }, 45_000)
+        : null;
+    return () => {
+      active = false;
+      if (iv) clearInterval(iv);
+    };
   }, [status, session, router, role, fetchStats, fetchSummary]);
 
   const handleExport = () => {
@@ -346,8 +433,32 @@ export default function DashboardPage() {
   };
 
   const summaryCards = useMemo(() => summary?.cards ?? {}, [summary]);
+  const learner = learnerHomeSections({
+    hasResume: Boolean(summary?.resume),
+    unlockedExperienceCount: summary?.unlockedExperiencesTotal ?? summary?.unlockedExperiences?.length ?? 0,
+    recentActivityCount: summary?.recentActivity?.length ?? 0,
+  });
+  // `commerce` rides inside `cards` in the payload but is an object, not a scalar.
+  const commerceCard = useMemo(
+    () => (summary?.cards as { commerce?: CommerceCard | null } | undefined)?.commerce ?? null,
+    [summary],
+  );
+  const storeView = useMemo(
+    () =>
+      describeConnectionStatus({
+        load: "ok",
+        provider: commerceCard?.provider ?? null,
+        status: commerceCard?.status ?? null,
+        lastCompletedSyncAt: commerceCard?.lastCompletedSyncAt ?? null,
+        syncHistory: commerceCard?.syncHistory,
+        lastAttempt: commerceCard?.lastAttempt ?? null,
+      }),
+    [commerceCard],
+  );
 
-  if (loading) {
+  // Only the very first load blanks the page; later loads keep existing content visible.
+  // An admin renders from the stats, everyone else from the summary: wait for the one that matters.
+  if (loading && !(role === "ADMIN" ? allTimeStats && currentMonthStats : summary)) {
     return (
       <div className="flex items-center justify-center min-h-screen text-copy-80">
         <p>Loading dashboard...</p>
@@ -369,6 +480,9 @@ export default function DashboardPage() {
         <Card className="w-full max-w-lg rounded-3xl border border-edge/10 bg-glass-5 backdrop-blur-xl">
           <CardContent className="space-y-5 p-8 text-center">
             <h1 className="text-2xl font-semibold">Select an active brand</h1>
+            <div className="text-left">
+              <BrandSelector />
+            </div>
             <p className="text-sm leading-6 text-copy-65">
               Choose which brand you want to manage before loading brand dashboard data.
             </p>
@@ -389,25 +503,28 @@ export default function DashboardPage() {
   // ADMIN: keep your existing cards, add unified cards below them
   // --------------------
   if (role === "ADMIN" && currentMonthStats && allTimeStats) {
+    const visibleCampaigns = (
+      campaignPeriod === "all" ? allTimeStats : currentMonthStats
+    ).campaignStats;
     return (
       <div className="min-h-screen p-8 space-y-10 text-ink">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-3xl font-semibold">Admin Dashboard</h1>
-          <div>
+          <div className="flex items-center gap-3">
+            {refreshing ? (
+              <span role="status" className="text-sm text-copy-65">
+                Refreshing…
+              </span>
+            ) : null}
             <Button
-              onClick={async () => {
-                setLoading(true);
-                setErrorMsg(null);
-                await Promise.allSettled([fetchStats(), fetchSummary()]);
-                setLoading(false);
-              }}
-              disabled={loading}
+              onClick={() => void refresh()}
+              disabled={refreshing}
               className="bg-[#3E93DE] text-white"
             >
-              {loading ? "Refreshing…" : "Refresh"}
+              {refreshing ? "Refreshing…" : "Refresh"}
             </Button>
             <Button
-              className="ml-4 bg-[--card-colour-1] text-ink"
+              className="bg-[--card-colour-1] text-ink"
               onClick={handleExport}
             >
               Export Reports
@@ -419,7 +536,33 @@ export default function DashboardPage() {
           <div className="text-sm text-red-700 dark:text-red-300">{errorMsg}</div>
         ) : null}
 
-        {/* All-Time Section (UNCHANGED) */}
+        {/* Role overview leads the page */}
+        {summary ? (
+          <section className="pt-2">
+            <h2 className="text-2xl font-semibold mb-4">Overview</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <SimpleOverviewCard
+                title="Approvals Pending"
+                value={summaryCards.approvalsPending ?? 0}
+                href="/dashboard/admin/approvals"
+              />
+              <SimpleOverviewCard
+                title="Total Brands"
+                value={summaryCards.totalBrands ?? 0}
+              />
+              <SimpleOverviewCard
+                title="Total Campaigns"
+                value={summaryCards.totalCampaigns ?? 0}
+              />
+              <SimpleOverviewCard
+                title="Scans in the last 7 days"
+                value={summaryCards.recentScans ?? 0}
+              />
+            </div>
+          </section>
+        ) : null}
+
+        {/* All-Time Section */}
         <section>
           <h2 className="text-2xl font-semibold mb-4">All Time Stats</h2>
 
@@ -435,22 +578,9 @@ export default function DashboardPage() {
               colorVar="var(--card-colour-4)"
             />
           </div>
-
-          <div className="mt-8">
-            <h3 className="text-xl font-semibold mb-3">Campaign Breakdown</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              {allTimeStats.campaignStats.map((c) => (
-                <CampaignCard
-                  key={c.campaignId}
-                  c={c}
-                  colorVar="var(--card-colour-3)"
-                />
-              ))}
-            </div>
-          </div>
         </section>
 
-        {/* Current Month Section (UNCHANGED) */}
+        {/* Current Month Section */}
         <section>
           <h2 className="text-2xl font-semibold mb-4">Current Month Stats</h2>
 
@@ -466,47 +596,53 @@ export default function DashboardPage() {
               colorVar="var(--card-colour-4)"
             />
           </div>
+        </section>
 
-          <div className="mt-8">
-            <h3 className="text-xl font-semibold mb-3">
-              Current Month Campaign Breakdown
-            </h3>
+        {/* One campaign list; the period control picks which scope it shows */}
+        <section>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-2xl font-semibold">
+              Campaign breakdown{" "}
+              <span className="text-base font-normal text-copy-65">
+                ({campaignPeriod === "all" ? "All time" : "Current month"})
+              </span>
+            </h2>
+            <div role="group" aria-label="Campaign breakdown period" className="flex flex-wrap gap-2">
+              {STATS_PERIODS.map((option) => {
+                const selected = campaignPeriod === option.value;
+                return (
+                  <Button
+                    key={option.value}
+                    type="button"
+                    variant={selected ? "default" : "outline"}
+                    aria-pressed={selected}
+                    onClick={() => setCampaignPeriod(option.value)}
+                    className={
+                      selected
+                        ? "h-9 rounded-full px-4"
+                        : "h-9 rounded-full border-edge/15 bg-inset/20 px-4 text-ink hover:bg-glass-10"
+                    }
+                  >
+                    {option.label}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+          {visibleCampaigns.length === 0 ? (
+            <p className="text-sm text-copy-65">No campaigns to show for this period.</p>
+          ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              {currentMonthStats.campaignStats.map((c) => (
+              {visibleCampaigns.map((c) => (
                 <CampaignCard
-                  key={`${c.campaignId}-month`}
+                  key={`${campaignPeriod}-${c.campaignId}`}
                   c={c}
                   colorVar="var(--card-colour-3)"
                 />
               ))}
             </div>
-          </div>
+          )}
         </section>
-
-        {/* NEW: Unified role cards BELOW existing cards */}
-        {summary ? (
-          <section className="pt-2">
-            <h2 className="text-2xl font-semibold mb-4">Overview</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-              <SimpleOverviewCard
-                title="Approvals Pending"
-                value={summaryCards.approvalsPending ?? 0}
-              />
-              <SimpleOverviewCard
-                title="Total Brands"
-                value={summaryCards.totalBrands ?? 0}
-              />
-              <SimpleOverviewCard
-                title="Total Campaigns"
-                value={summaryCards.totalCampaigns ?? 0}
-              />
-              <SimpleOverviewCard
-                title="Recent Scans"
-                value={summaryCards.recentScans ?? 0}
-              />
-            </div>
-          </section>
-        ) : null}
       </div>
     );
   }
@@ -515,21 +651,36 @@ export default function DashboardPage() {
   // BRAND_ADMIN / CREATOR / USER unified pages
   // --------------------
   if (summary) {
+    const summaryBrand = summary.role === "BRAND_ADMIN" ? readSummaryBrand(summary) : null;
     return (
       <div className="min-h-screen p-8 space-y-8 text-ink">
+        {summary.role === "BRAND_ADMIN" ? (
+          // Keyed by the brand on screen, so the selector re-reads the active brand whenever it changes.
+          <BrandSelector key={summaryBrand?.id ?? "no-brand"} />
+        ) : null}
         <div className="flex items-center justify-between">
-          <h1 className="text-3xl font-semibold">Dashboard</h1>
-          <Button
-            onClick={async () => {
-              setLoading(true);
-              setErrorMsg(null);
-              await Promise.allSettled([fetchSummary()]);
-              setLoading(false);
-            }}
-            className="bg-[#3E93DE] text-white"
-          >
-            Refresh
-          </Button>
+          <div className="min-w-0 space-y-1">
+            <h1 className="text-3xl font-semibold">Dashboard</h1>
+            {summaryBrand?.name ? (
+              <p className="break-words text-sm text-copy-65">
+                Showing {summaryBrand.name}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-3">
+            {refreshing ? (
+              <span role="status" className="text-sm text-copy-65">
+                Refreshing…
+              </span>
+            ) : null}
+            <Button
+              onClick={() => void refresh()}
+              disabled={refreshing}
+              className="bg-[#3E93DE] text-white"
+            >
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </Button>
+          </div>
         </div>
 
         {errorMsg ? (
@@ -548,12 +699,17 @@ export default function DashboardPage() {
               value={summaryCards.qrBatchCount ?? 0}
             />
             <SimpleOverviewCard
-              title="Product Sync"
-              value={formatStatusLabel(summaryCards.productSyncStatus)}
-              hint="Shopify connection + catalog status"
+              title="Store"
+              value={storeView.label}
+              hint={[storeView.headline, storeView.detail].filter(Boolean).join(". ")}
+              href={
+                storeView.action?.kind === "reconnect" || storeView.action?.kind === "connect"
+                  ? storeView.action.href
+                  : "/dashboard/brand/products"
+              }
             />
             <SimpleOverviewCard
-              title="Recent Scans"
+              title="Scans in the last 7 days"
               value={summaryCards.recentScans ?? 0}
             />
           </div>
@@ -580,7 +736,11 @@ export default function DashboardPage() {
               value={summaryCards.unansweredQACount ?? 0}
               href="/dashboard/creator/qa"
             />
-            <SimpleOverviewCard title="Views" value={summaryCards.views ?? 0} />
+            <SimpleOverviewCard
+              title="All-time views"
+              value={summaryCards.views ?? 0}
+              hint="Includes your own visits. Analytics shows the last 30 days without them."
+            />
           </div>
         ) : null}
 
@@ -590,39 +750,47 @@ export default function DashboardPage() {
               <Card className="rounded-2xl border border-edge/10 bg-glass-5 backdrop-blur-xl">
                 <CardContent className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <div className="text-sm font-semibold text-copy-75">Continue where you left off</div>
+                    <div className="text-sm font-semibold text-copy-75">Continue watching</div>
                     <div className="mt-1 text-lg font-medium text-ink">{summary.resume.lessonTitle}</div>
                     <div className="text-sm text-copy-60">
-                      {summary.resume.experienceTitle} · resumes at {formatPosition(summary.resume.lastPositionSeconds)}
+                      {summary.resume.experienceTitle} · resumes at {formatDuration(summary.resume.lastPositionSeconds)}
                     </div>
                   </div>
                   <Button asChild className="rounded-full">
-                    <Link href={summary.resume.href}>Continue</Link>
+                    <Link href={summary.resume.href}>Resume</Link>
                   </Button>
                 </CardContent>
               </Card>
             ) : null}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <SimpleOverviewCard
-                title="Unlocked Campaigns"
-                value={summaryCards.unlockedCampaignsCount ?? 0}
-              />
-              <SimpleOverviewCard
-                title="Continue Watching"
-                value={summaryCards.continueWatchingLessonsCount ?? 0}
-              />
-              <Link
-                href={summary.rewards?.href ?? "/dashboard/points"}
-                className="rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge/40"
-              >
-                <SimpleOverviewCard
-                  title="Points (view rewards)"
-                  value={summary.rewards?.spendablePoints ?? 0}
-                />
-              </Link>
-            </div>
+            {learner.showFirstVisit ? (
+              <Card className="rounded-2xl border border-edge/10 bg-glass-5 backdrop-blur-xl">
+                <CardContent className="space-y-2 p-6">
+                  <div className="text-lg font-medium text-ink">Scan a SQRATCH sticker to unlock an experience</div>
+                  <p className="text-sm text-copy-60">
+                    Public courses are open to everyone; a sticker unlocks the full experience and earns points.
+                  </p>
+                  <p className="text-sm text-copy-60">
+                    Already used a code? Sign in with the account that scanned it, or{" "}
+                    <Link href="/support" className="underline underline-offset-4">
+                      get help
+                    </Link>
+                    .
+                  </p>
+                </CardContent>
+              </Card>
+            ) : null}
 
+            <Link
+              href={summary.rewards?.href ?? "/dashboard/points"}
+              className="inline-flex items-center gap-2 rounded-full border border-edge/10 bg-glass-5 px-4 py-2 text-sm text-copy-75 hover:bg-glass-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-edge/40"
+            >
+              <span className="font-medium tabular-nums text-ink">{summary.rewards?.spendablePoints ?? 0} points</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>View rewards</span>
+            </Link>
+
+            {learner.showExperiences ? (
             <Card className="rounded-2xl border border-edge/10 bg-glass-5 backdrop-blur-xl">
               <CardContent className="p-6">
                 <div className="text-sm font-semibold text-copy-75">Your experiences</div>
@@ -671,8 +839,10 @@ export default function DashboardPage() {
                 )}
               </CardContent>
             </Card>
+            ) : null}
 
-            {/* Recent activity list */}
+            {/* Recent activity list: hidden while empty */}
+            {learner.showActivity ? (
             <Card className="rounded-2xl border border-edge/10 bg-glass-5 backdrop-blur-xl">
               <CardContent className="p-6">
                 <div className="text-sm font-semibold text-copy-75">
@@ -714,6 +884,7 @@ export default function DashboardPage() {
                 </div>
               </CardContent>
             </Card>
+            ) : null}
           </>
         ) : null}
       </div>

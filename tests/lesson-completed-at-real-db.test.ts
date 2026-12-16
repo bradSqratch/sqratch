@@ -149,3 +149,107 @@ test("creator analytics counts completions by completedAt, separates unknown dat
     await cleanup(w);
   }
 });
+
+test("engagement reports separate UTC first credits from campaign-tagged video telemetry", { skip: skipReason }, async () => {
+  const { creatorAnalyticsGetImpl } = await import("../src/app/api/creator/analytics/route");
+  const { brandAnalyticsGetImpl } = await import("../src/app/api/brand/analytics/route");
+  const w = await world();
+  const outside = await world();
+  const { prisma, experience, owner, learners, lessons } = w;
+  const [first, checkpoint, silent, legacy] = lessons;
+  const userId = learners[0].id;
+  const begin = new Date("2026-03-08T00:00:00.000Z");
+  const end = new Date("2026-03-08T23:59:59.999Z");
+  const before = new Date(begin.getTime() - 1);
+  const after = new Date(end.getTime() + 1);
+  const request = (role: string, filter = "") => new NextRequest(
+    `http://localhost/api/${role}/analytics?dateFrom=2026-03-08&dateTo=2026-03-08${filter}`,
+  );
+  const names = [`a-${w.key}`, `b-${w.key}`];
+  try {
+    const [a, b] = await Promise.all(names.map((name) => prisma.brand.create({ data: { name, slug: name } })));
+    const campaign = (brandId: string, name: string) => prisma.campaign.create({
+      data: { name, slug: name, brandId, createdById: owner.id, experiences: { create: { experienceId: experience.id } } },
+    });
+    const main = await campaign(a.id, names[0]);
+    const rival = await campaign(b.id, names[1]);
+    const sessionId = sid();
+    w.sessions.push(sessionId);
+    await prisma.userSession.create({ data: { id: sessionId, anonKey: sessionId } });
+    await prisma.lessonProgress.createMany({ data: [
+      { userId, lessonId: first.id, isCompleted: true, completedAt: begin },
+      { sessionId, lessonId: silent.id, isCompleted: true, completedAt: end },
+      { userId, lessonId: checkpoint.id, isCompleted: false },
+      { userId, lessonId: legacy.id, isCompleted: true },
+      { userId: learners[1].id, lessonId: first.id, isCompleted: true, completedAt: before },
+      { userId: learners[2].id, lessonId: first.id, isCompleted: true, completedAt: after },
+      { userId: owner.id, lessonId: first.id, isCompleted: true, completedAt: begin },
+      { userId, lessonId: outside.lessons[0].id, isCompleted: true, completedAt: begin },
+    ] });
+    const finish = {
+      name: "lesson_completed", userId, lessonId: first.id, experienceId: experience.id,
+      brandId: a.id, campaignId: main.id, createdAt: begin, data: { credited: true },
+    };
+    await prisma.analyticsEvent.createMany({ data: [
+      finish, finish,
+      { ...finish, lessonId: checkpoint.id, data: { credited: false }, createdAt: end },
+      { ...finish, lessonId: legacy.id, data: {} },
+      { ...finish, brandId: b.id, campaignId: rival.id },
+      { ...finish, brandId: b.id }, // mismatched tags are evidence for neither brand
+      { ...finish, brandId: null, campaignId: null, userId: owner.id },
+      { ...finish, createdAt: before },
+      { ...finish, createdAt: after },
+      { name: "lesson_completed", experienceId: outside.experience.id, createdAt: begin },
+    ] });
+
+    const creator = async (filter = "") => {
+      const response = await creatorAnalyticsGetImpl(request("creator", filter), async () =>
+        ({ userId: owner.id, creatorProfile: w.profile }));
+      assert.equal(response.status, 200);
+      return (await response.json()).data;
+    };
+    const report = await creator();
+    assert.equal(report.byExperience.length, 1);
+    assert.equal(report.byExperience[0].id, experience.id);
+    assert.equal(report.totals.lessonsCompletedInPeriod, 2);
+    for (const result of [report.totals, report.byExperience[0]]) {
+      assert.equal(result.lessonCompletions, 2, "both UTC boundaries count, even without an event");
+      assert.equal(result.lessonsCurrentlyComplete, 5);
+      assert.equal(result.completionDateNotRecorded, 1);
+      assert.equal(result.videoFinishes, 6, "raw events include duplicates and uncredited finishes");
+    }
+    const foreign = await creator(`&experienceId=${outside.experience.id}`);
+    assert.deepEqual(foreign.byExperience, []);
+    assert.equal(foreign.totals.lessonCompletions, 0);
+    assert.equal(foreign.totals.videoFinishes, 0);
+
+    const brandReport = async (brand: typeof a, filter = "") => {
+      const response = await brandAnalyticsGetImpl(request("brand", filter), async () => ({
+        userId: owner.id, selectionRequired: false, brands: [],
+        membership: { id: "fixture", role: "ADMIN", brand },
+      }));
+      assert.equal(response.status, 200);
+      const { data } = await response.json();
+      assert.equal(data.completionAttribution, "unverified");
+      assert.equal(data.totals.lessonCompletions, null, "unknown credit must not become zero");
+      return data;
+    };
+    for (const [brand, expected, count] of [[a, main, 4], [b, rival, 1]] as const) {
+      const data = await brandReport(brand);
+      assert.equal(data.byCampaign.length, 1);
+      assert.equal(data.byCampaign[0].id, expected.id);
+      assert.equal(data.byCampaign[0].lessonCompletions, null);
+      assert.equal(data.byCampaign[0].videoFinishes, count);
+      assert.equal(data.totals.videoFinishes, count);
+    }
+    const unauthorized = await brandReport(a, `&campaignId=${rival.id}`);
+    assert.deepEqual(unauthorized.byCampaign, []);
+    assert.equal(unauthorized.totals.videoFinishes, 0);
+  } finally {
+    await prisma.analyticsEvent.deleteMany({ where: { experienceId: { in: [experience.id, outside.experience.id] } } });
+    await prisma.campaign.deleteMany({ where: { slug: { in: names } } });
+    await prisma.brand.deleteMany({ where: { slug: { in: names } } });
+    await cleanup(outside);
+    await cleanup(w);
+  }
+});

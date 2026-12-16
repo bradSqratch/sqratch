@@ -1,17 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useBrandFetch } from "@/components/brand/brand-fetch";
 import { BrandPageShell } from "@/components/brand/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { ConfirmDestructive } from "@/components/confirm-destructive";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { SearchableOptionSelect, type PickedOption } from "@/components/brand/searchable-option-select";
 import { useLatestRequest } from "@/hooks/use-latest-request";
 import { useUrlFilters } from "@/hooks/use-url-filters";
+import { pickFocusAfterRemoval, shouldShowCreatedBanner } from "@/lib/qr-batch-view";
 import {
   Dialog,
   DialogContent,
@@ -145,8 +153,25 @@ export default function BrandQRBatchesPage() {
   // code search is deliberately NOT here: an unused QR code is a redemption secret.
   const [urlFilters, setUrlFilters] = useUrlFilters({
     campaignId: "", campaignName: "", batchId: "", batchName: "",
-    status: "all", archived: "exclude", batchQ: "", page: "1", batchPage: "1",
+    status: "all", archived: "exclude", batchQ: "", page: "1", batchPage: "1", created: "",
   });
+  const [rowConfirm, setRowConfirm] = useState<{ id: string; kind: "stop" | "delete" } | null>(null);
+  // Keyboard focus: each row's More button, the batch whose delete was confirmed, and where focus
+  // goes once that row is gone.
+  const moreButtons = useRef(new Map<string, HTMLButtonElement | null>());
+  const confirmedRowAction = useRef<string | null>(null);
+  const pendingFocus = useRef<{ removedId: string; nextId: string | null } | null>(null);
+  const batchesHeading = useRef<HTMLParagraphElement | null>(null);
+  // After a confirmed delete the row is gone once the list reloads: move focus to a surviving row
+  // (or the list heading) instead of letting it fall to the page body.
+  useEffect(() => {
+    const pending = pendingFocus.current;
+    if (!pending || !data) return;
+    if (data.batches.some((row) => row.id === pending.removedId)) return;
+    pendingFocus.current = null;
+    const target = pending.nextId ? moreButtons.current.get(pending.nextId) : null;
+    (target ?? batchesHeading.current)?.focus();
+  }, [data]);
   const campaignFilter: PickedOption | null = urlFilters.campaignId ? { id: urlFilters.campaignId, name: urlFilters.campaignName || "Campaign" } : null;
   const batchFilter: PickedOption | null = urlFilters.batchId ? { id: urlFilters.batchId, name: urlFilters.batchName || "Batch" } : null;
   const statusFilter: StatusFilter = urlFilters.status === "NEW" || urlFilters.status === "REDEEMED" ? urlFilters.status : "all";
@@ -273,7 +298,7 @@ export default function BrandQRBatchesPage() {
         method: "POST",
       });
       if (batchFilter?.id === batchId && archivedView !== "include") {
-        setUrlFilters({ batchId: "", batchName: "" });
+        setUrlFilters({ batchId: "", batchName: "", created: "" });
       }
       await reloadData();
     } catch (archiveError) {
@@ -291,6 +316,8 @@ export default function BrandQRBatchesPage() {
     setActionError(null);
     try {
       await brandFetch(url, { method: "POST" });
+      // Stopping (or later resuming) must not bring back "Ready to print" for this batch.
+      if (urlFilters.created && batchFilter?.id === id) setUrlFilters({ created: "" });
       await reloadData();
     } catch (stopError) {
       await reloadData();
@@ -310,11 +337,15 @@ export default function BrandQRBatchesPage() {
       });
 
       if (batchFilter?.id === batchId) {
-        setUrlFilters({ batchId: "", batchName: "" });
+        setUrlFilters({ batchId: "", batchName: "", created: "" });
       }
       await reloadData();
     } catch (deleteError) {
+      // The row survives a failed delete: focus goes back to its own menu button.
+      const failedFocus = pendingFocus.current;
+      pendingFocus.current = null;
       await reloadData();
+      if (failedFocus) window.setTimeout(() => moreButtons.current.get(failedFocus.removedId)?.focus(), 0);
       setActionError(getErrorMessage(deleteError, "Failed to delete batch."));
     } finally {
       setDeletingBatchId(null);
@@ -330,7 +361,15 @@ export default function BrandQRBatchesPage() {
           asChild
           className="rounded-full border border-edge bg-primary text-primary-foreground"
         >
-          <Link href="/dashboard/brand/qr-batches/new">Create new batch</Link>
+          <Link
+            href={
+              urlFilters.campaignId
+                ? `/dashboard/brand/qr-batches/new?campaignId=${encodeURIComponent(urlFilters.campaignId)}`
+                : "/dashboard/brand/qr-batches/new"
+            }
+          >
+            Create new batch
+          </Link>
         </Button>
       }
     >
@@ -340,7 +379,12 @@ export default function BrandQRBatchesPage() {
         </PageCard>
       ) : error ? (
         <PageCard>
-          <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+            {error}{" "}
+            <button type="button" className="underline" onClick={() => void load(listUrl, "initial")}>
+              Retry
+            </button>
+          </p>
         </PageCard>
       ) : !data ? (
         <PageCard>
@@ -348,43 +392,79 @@ export default function BrandQRBatchesPage() {
         </PageCard>
       ) : (
         <div className="space-y-6">
+          {batchFilter &&
+          shouldShowCreatedBanner({ created: urlFilters.created, batchId: batchFilter.id, batches: data.batches }) ? (
+            <PageCard>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p role="status" className="font-medium">Batch created. Ready to print.</p>
+                  <p className="mt-1 text-sm text-copy-65">
+                    Export the CSV of &ldquo;{batchFilter.name}&rdquo; and send it to your printer.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  className="rounded-full border border-edge bg-primary text-primary-foreground"
+                  onClick={() => {
+                    window.location.href = `/api/brand/qr-batches/${batchFilter.id}/export`;
+                  }}
+                >
+                  Export CSV
+                </Button>
+              </div>
+            </PageCard>
+          ) : null}
           {actionError && !editForm && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{actionError}</p>}
           <PageCard>
-            <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-copy-60">
+            <div className="mb-4 space-y-3">
+              <p ref={batchesHeading} tabIndex={-1} className="text-sm text-copy-60 outline-none">
                 Archiving only hides a batch from this list. Its printed QR links, scans, rewards and exports keep working.
               </p>
-              <label className="flex items-center gap-3 text-sm text-copy-70">
-                <span>Show</span>
-                <select
-                  value={archivedView}
-                  onChange={(event) => {
-                    setUrlFilters({ archived: event.target.value, batchId: "", batchName: "", page: "1", batchPage: "1" });
-                  }}
-                  className="h-10 min-w-[180px] rounded-xl border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-                >
-                  {(Object.keys(ARCHIVED_VIEW_LABELS) as ArchivedView[]).map((view) => (
-                    <option key={view} value={view}>
-                      {ARCHIVED_VIEW_LABELS[view]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-              <label className="flex items-center gap-3 text-sm text-copy-70">
-                <span>Find batch</span>
-                <Input
-                  type="search"
-                  value={batchSearch}
-                  onChange={(event) => {
-                    setBatchSearch(event.target.value);
-                    setUrlFilters({ batchPage: "1" });
-                  }}
-                  placeholder="Batch name"
-                  className="h-10 w-[240px] rounded-xl border-edge/10 bg-inset/20 text-ink"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex flex-col gap-1.5 text-sm text-copy-70 sm:flex-row sm:items-center sm:gap-2.5">
+                  <span className="shrink-0">Show</span>
+                  <div className="relative w-full sm:w-auto">
+                    <select
+                      value={archivedView}
+                      onChange={(event) => {
+                        setUrlFilters({ archived: event.target.value, batchId: "", batchName: "", created: "", page: "1", batchPage: "1" });
+                      }}
+                      className="block h-9 w-full min-w-[180px] appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    >
+                      {(Object.keys(ARCHIVED_VIEW_LABELS) as ArchivedView[]).map((view) => (
+                        <option key={view} value={view}>
+                          {ARCHIVED_VIEW_LABELS[view]}
+                        </option>
+                      ))}
+                    </select>
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55"
+                    >
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </div>
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm text-copy-70 sm:flex-row sm:items-center sm:gap-2.5">
+                  <span className="shrink-0">Find batch</span>
+                  <Input
+                    type="search"
+                    value={batchSearch}
+                    onChange={(event) => {
+                      setBatchSearch(event.target.value);
+                      setUrlFilters({ batchPage: "1" });
+                    }}
+                    placeholder="Batch name"
+                    className="h-9 w-full rounded-lg border-edge/15 bg-inset/20 text-ink sm:w-[240px]"
+                  />
+                </label>
+              </div>
             </div>
             <div className="overflow-x-auto" aria-busy={refreshing}>
               <table className="w-full min-w-[720px] text-left text-sm">
@@ -398,12 +478,15 @@ export default function BrandQRBatchesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-edge/10">
-                  {data.batches.map((batch) => (
+                  {data.batches.map((batch) => {
+                    const isSelected = batchFilter?.id === batch.id;
+                    return (
                     <tr
                       key={batch.id}
-                      className="cursor-pointer transition hover:bg-white/[0.03]"
+                      aria-current={isSelected ? "true" : undefined}
+                      className={`cursor-pointer transition hover:bg-glass-5 ${isSelected ? "bg-glass-5" : ""}`}
                       onClick={() => {
-                        setUrlFilters({ batchId: batch.id, batchName: batch.name, page: "1" });
+                        setUrlFilters({ batchId: batch.id, batchName: batch.name, page: "1", created: "" });
                       }}
                     >
                       <td className="py-3">
@@ -423,11 +506,10 @@ export default function BrandQRBatchesPage() {
                       <td className="py-3">{formatDateTime(batch.createdAt)}</td>
                       <td className="py-3">{batch.quantity}</td>
                       <td className="py-3">
-                        <div className="flex gap-2">
+                        <div className="flex items-center gap-2">
                           <Button
                             type="button"
-                            variant="outline"
-                            className="h-8 rounded-xl border-edge/20 bg-glass-10 px-4 text-ink hover:bg-glass-20"
+                            className="h-8 rounded-xl border border-edge bg-primary px-4 text-primary-foreground"
                             onClick={(event) => {
                               event.stopPropagation();
                               window.location.href = `/api/brand/qr-batches/${batch.id}/export`;
@@ -435,77 +517,122 @@ export default function BrandQRBatchesPage() {
                           >
                             Export CSV
                           </Button>
-                          {batch.redemptionStoppedAt ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              disabled={stoppingId === batch.id}
-                              className="h-8 rounded-xl border-edge/20 bg-glass-10 px-4 text-ink hover:bg-glass-20"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void handleSetRedemptionStopped(`/api/brand/qr-batches/${batch.id}/resume-redemptions`, false, batch.id);
-                              }}
-                            >
-                              {stoppingId === batch.id ? "Saving..." : "Resume redemptions"}
-                            </Button>
-                          ) : (
-                            <ConfirmDestructive
-                              title={`Stop new redemptions for “${batch.name}”?`}
-                              description="Unused codes in this batch will stop unlocking campaigns and awarding points. People who already unlocked keep their access and points, and printed links keep working. You can resume at any time."
-                              confirmLabel="Stop redemptions"
-                              onConfirm={() => handleSetRedemptionStopped(`/api/brand/qr-batches/${batch.id}/stop-redemptions`, true, batch.id)}
-                              trigger={
-                                <Button
-                                  type="button"
-                                  variant="outline"
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                ref={(element) => {
+                                  moreButtons.current.set(batch.id, element);
+                                }}
+                                aria-label={`More actions for ${batch.name}`}
+                                className="h-8 rounded-xl border-edge/20 bg-glass-10 px-4 text-ink hover:bg-glass-20"
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                More
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-72" onClick={(event) => event.stopPropagation()}>
+                              <DropdownMenuItem
+                                disabled={archivingBatchId === batch.id}
+                                onSelect={() => void handleSetArchived(batch.id, !batch.archivedAt)}
+                              >
+                                <span>
+                                  <span className="block">
+                                    {archivingBatchId === batch.id ? "Saving..." : batch.archivedAt ? "Unarchive" : "Archive"}
+                                  </span>
+                                  <span className="block text-xs text-copy-65">
+                                    {batch.archivedAt
+                                      ? "Shows this batch in the list again."
+                                      : "Hides the batch from the list. Printed codes keep working."}
+                                  </span>
+                                </span>
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              {batch.redemptionStoppedAt ? (
+                                <DropdownMenuItem
                                   disabled={stoppingId === batch.id}
-                                  className="h-8 rounded-xl border-edge/20 bg-glass-10 px-4 text-ink hover:bg-glass-20"
-                                  onClick={(event) => event.stopPropagation()}
+                                  onSelect={() =>
+                                    void handleSetRedemptionStopped(`/api/brand/qr-batches/${batch.id}/resume-redemptions`, false, batch.id)
+                                  }
                                 >
-                                  {stoppingId === batch.id ? "Saving..." : "Stop redemptions"}
-                                </Button>
-                              }
-                            />
-                          )}
-                          <Button
-                            type="button"
-                            variant="outline"
-                            disabled={archivingBatchId === batch.id}
-                            className="h-8 rounded-xl border-edge/20 bg-glass-10 px-4 text-ink hover:bg-glass-20"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void handleSetArchived(batch.id, !batch.archivedAt);
-                            }}
-                          >
-                            {archivingBatchId === batch.id
-                              ? "Saving..."
-                              : batch.archivedAt
-                                ? "Unarchive"
-                                : "Archive"}
-                          </Button>
+                                  <span>
+                                    <span className="block">{stoppingId === batch.id ? "Saving..." : "Resume redemptions"}</span>
+                                    <span className="block text-xs text-copy-65">Unused codes can unlock the campaign again.</span>
+                                  </span>
+                                </DropdownMenuItem>
+                              ) : (
+                                <DropdownMenuItem
+                                  disabled={stoppingId === batch.id}
+                                  onSelect={() => setRowConfirm({ id: batch.id, kind: "stop" })}
+                                >
+                                  <span>
+                                    <span className="block">Stop redemptions</span>
+                                    <span className="block text-xs text-copy-65">Blocks new redemptions of unused codes.</span>
+                                  </span>
+                                </DropdownMenuItem>
+                              )}
+                              <DropdownMenuItem
+                                disabled={!batch.canDelete || deletingBatchId === batch.id}
+                                aria-describedby={!batch.canDelete ? `batch-delete-reason-${batch.id}` : undefined}
+                                onSelect={() => setRowConfirm({ id: batch.id, kind: "delete" })}
+                                className="text-red-700 dark:text-red-300"
+                              >
+                                {deletingBatchId === batch.id ? "Deleting..." : "Delete batch"}
+                              </DropdownMenuItem>
+                              {!batch.canDelete ? (
+                                <p className="px-2 pb-2 text-xs text-copy-65">
+                                  Codes in this batch have already been used or distributed, so the batch cannot be deleted. Archive this batch to hide it from the list; its printed links keep working.
+                                </p>
+                              ) : null}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                          {/* The dialogs render in a portal but React still bubbles their clicks (including the
+                              overlay) to this row, which would select it. */}
+                          <span onClick={(event) => event.stopPropagation()}>
                           <ConfirmDestructive
+                            open={rowConfirm?.id === batch.id && rowConfirm.kind === "stop"}
+                            onOpenChange={(next) => setRowConfirm(next ? { id: batch.id, kind: "stop" } : null)}
+                            title={`Stop new redemptions for “${batch.name}”?`}
+                            description="Unused codes in this batch will stop unlocking campaigns and awarding points. People who already unlocked keep their access and points, and printed links keep working. You can resume at any time."
+                            confirmLabel="Stop redemptions"
+                            returnFocus={() => moreButtons.current.get(batch.id)?.focus()}
+                            onConfirm={() => handleSetRedemptionStopped(`/api/brand/qr-batches/${batch.id}/stop-redemptions`, true, batch.id)}
+                          />
+                          <ConfirmDestructive
+                            open={rowConfirm?.id === batch.id && rowConfirm.kind === "delete"}
+                            onOpenChange={(next) => setRowConfirm(next ? { id: batch.id, kind: "delete" } : null)}
                             title={`Delete batch “${batch.name}”?`}
                             description="This permanently deletes the batch and every QR code in it. It is only possible because none of the codes were used or distributed; this cannot be undone."
                             confirmLabel="Delete batch"
-                            onConfirm={() => handleDeleteBatch(batch.id)}
-                            trigger={
-                              <Button
-                                type="button"
-                                variant="destructive"
-                                disabled={!batch.canDelete || deletingBatchId === batch.id}
-                                aria-describedby={!batch.canDelete ? `batch-delete-reason-${batch.id}` : undefined}
-                                className="h-8 rounded-xl bg-[#C85A63] px-5 text-white hover:bg-[#b94b54]"
-                                onClick={(event) => event.stopPropagation()}
-                              >
-                                {deletingBatchId === batch.id ? "Deleting..." : "Delete Batch"}
-                              </Button>
-                            }
+                            returnFocus={() => {
+                              // Cancel returns to this row's More button. A confirmed delete removes the
+                              // row, so focus moves to a surviving neighbour once the list reloads.
+                              if (confirmedRowAction.current === batch.id) {
+                                confirmedRowAction.current = null;
+                                return;
+                              }
+                              moreButtons.current.get(batch.id)?.focus();
+                            }}
+                            onConfirm={() => {
+                              confirmedRowAction.current = batch.id;
+                              pendingFocus.current = {
+                                removedId: batch.id,
+                                nextId: pickFocusAfterRemoval(
+                                  data.batches.map((row) => row.id),
+                                  batch.id,
+                                ),
+                              };
+                              return handleDeleteBatch(batch.id);
+                            }}
                           />
+                          </span>
                         </div>
-                        {!batch.canDelete && <p id={`batch-delete-reason-${batch.id}`} className="mt-1 text-xs text-copy-65">Cannot delete — QR codes have already been used or distributed. Archive this batch to hide it from the list; its printed links keep working.</p>}
+                        {!batch.canDelete && <p id={`batch-delete-reason-${batch.id}`} className="mt-1 text-xs text-copy-65">Delete unavailable: codes already used</p>}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
 
@@ -551,7 +678,7 @@ export default function BrandQRBatchesPage() {
                   value={campaignFilter}
                   allLabel="All campaigns"
                   onChange={(option) => {
-                    setUrlFilters({ campaignId: option?.id ?? "", campaignName: option?.name ?? "", batchId: "", batchName: "", page: "1", batchPage: "1" });
+                    setUrlFilters({ campaignId: option?.id ?? "", campaignName: option?.name ?? "", batchId: "", batchName: "", created: "", page: "1", batchPage: "1" });
                   }}
                 />
 
@@ -562,7 +689,7 @@ export default function BrandQRBatchesPage() {
                   allLabel="All batches"
                   params={{ archived: archivedView, campaignId: campaignFilter?.id }}
                   onChange={(option) => {
-                    setUrlFilters({ batchId: option?.id ?? "", batchName: option?.name ?? "", page: "1" });
+                    setUrlFilters({ batchId: option?.id ?? "", batchName: option?.name ?? "", created: "", page: "1" });
                   }}
                 />
 
@@ -722,39 +849,43 @@ export default function BrandQRBatchesPage() {
               </div>
 
               <div className="space-y-2">
-                <label className="text-sm text-copy-80">QR Code</label>
+                <label htmlFor="qr-edit-code" className="text-sm text-copy-80">QR Code</label>
                 <Input
+                  id="qr-edit-code"
                   value={editForm.code}
-                  disabled
+                  readOnly
                   className="border-edge/10 bg-inset/20 text-ink"
                 />
               </div>
 
-              <div className="space-y-2">
-                <label className="text-sm text-copy-80">Status</label>
-                <Input value={editForm.status} disabled className="border-edge/10 bg-inset/20 text-ink" />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <label htmlFor="qr-edit-status" className="text-sm text-copy-80">Status</label>
+                  <Input id="qr-edit-status" value={editForm.status} readOnly className="border-edge/10 bg-inset/20 text-ink" />
+                </div>
+
+                <div className="space-y-2">
+                  <label htmlFor="qr-edit-used-by" className="text-sm text-copy-80">Used By</label>
+                  <Input
+                    id="qr-edit-used-by"
+                    value={editForm.usedBy || "Not applicable"}
+                    readOnly
+                    className="border-edge/10 bg-inset/20 text-ink"
+                  />
+                </div>
+
+                <div className="space-y-2 sm:col-span-2">
+                  <label htmlFor="qr-edit-used-at" className="text-sm text-copy-80">Used At</label>
+                  <Input
+                    id="qr-edit-used-at"
+                    value={editForm.usedAt ? formatDateTime(editForm.usedAt) : "—"}
+                    readOnly
+                    className="border-edge/10 bg-inset/20 text-ink"
+                  />
+                </div>
               </div>
 
               <div className="space-y-2">
-                <label className="text-sm text-copy-80">Used By</label>
-                <Input
-                  value={editForm.usedBy || "Not applicable"}
-                  disabled
-                  className="border-edge/10 bg-inset/20 text-ink"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm text-copy-80">Used At</label>
-                <Input
-                  value={editForm.usedAt ? formatDateTime(editForm.usedAt) : "—"}
-                  disabled
-                  className="border-edge/10 bg-inset/20 text-ink"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm text-copy-80">Campaign</label>
                 <SearchableOptionSelect
                   label="Campaign"
                   type="campaigns"

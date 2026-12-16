@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
+import { useLatestRequest } from "@/hooks/use-latest-request";
 import {
   checkpointFeedback,
   claimStatusMessage,
@@ -26,6 +27,8 @@ type CheckpointState = {
   qualified: boolean;
   claimStatus: ClaimStatus | null;
   requiresSignIn: boolean;
+  /** The viewer this state belongs to; compared with the tag the page was opened for. */
+  viewerTag?: string | null;
 };
 
 type SubmitResult = {
@@ -53,6 +56,8 @@ export function LessonCheckpoint({
   isOwner,
   claimStatus: initialClaimStatus,
   returnTo,
+  viewerTag,
+  onQualified,
 }: {
   experienceSlug: string;
   lessonId: string;
@@ -61,6 +66,9 @@ export function LessonCheckpoint({
   isOwner: boolean;
   claimStatus: ClaimStatus | null;
   returnTo: string;
+  /** Issued with the lesson page; answers are only accepted for this viewer. */
+  viewerTag: string | null;
+  onQualified: () => void;
 }) {
   const [state, setState] = useState<CheckpointState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -68,19 +76,29 @@ export function LessonCheckpoint({
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<CheckpointFeedback | null>(null);
   const submittingRef = useRef(false);
+  const beginLoad = useLatestRequest();
   const path = `/api/public/experience/${encodeURIComponent(experienceSlug)}/lessons/${encodeURIComponent(lessonId)}/checkpoint`;
 
   const load = useCallback(async (keepFeedback = false) => {
+    const request = beginLoad();
     setLoadError(null);
     try {
-      const result = await fetchJson<CheckpointState>(path);
+      const result = await fetchJson<CheckpointState>(path, { signal: request.signal });
+      if (!request.isCurrent()) return;
+      if (!viewerTag || result.viewerTag !== viewerTag) {
+        // The account changed after this page opened: its qualification is not this page's viewer's.
+        setState(null);
+        setLoadError("Your account changed in another tab. Reload this page to continue.");
+        return;
+      }
       setState(result);
+      if (result.qualified) onQualified();
       setSelected(null);
       if (!keepFeedback) setFeedback(null);
     } catch (error) {
-      setLoadError(getErrorMessage(error, "Failed to load the checkpoint."));
+      if (request.isCurrent()) setLoadError(getErrorMessage(error, "Failed to load the checkpoint."));
     }
-  }, [path]);
+  }, [beginLoad, onQualified, path, viewerTag]);
 
   useEffect(() => {
     void load();
@@ -99,11 +117,20 @@ export function LessonCheckpoint({
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ checkpointId: checkpoint.id, selectedIndex: selected }),
+        body: JSON.stringify({ checkpointId: checkpoint.id, selectedIndex: selected, viewerTag }),
       });
       const body = (await response.json().catch(() => null)) as
-        | { data?: SubmitResult; error?: string }
+        | { data?: SubmitResult; error?: string; code?: string }
         | null;
+
+      if (response.status === 409 && body?.code?.startsWith("VIEWER_")) {
+        // The account changed after this page opened. Nothing was recorded for either account.
+        setFeedback({
+          tone: "warning",
+          text: "Your account changed in another tab, so this answer wasn't submitted. Switch back to the original account and try again, or reload to continue with the current account.",
+        });
+        return;
+      }
 
       if (response.status === 401) {
         setState((current) => (current ? { ...current, requiresSignIn: true } : current));
@@ -145,7 +172,10 @@ export function LessonCheckpoint({
 
   return (
     <PageCard>
-      <h3 className="text-xl font-semibold">Checkpoint</h3>
+      <h2 className="text-xl font-semibold">Checkpoint</h2>
+      {state && !qualified && !isOwner && checkpoint ? (
+        <p className="mt-2 text-sm text-copy-70">Answer correctly to complete this lesson.</p>
+      ) : null}
       {rewardLine ? (
         <p className="mt-2 text-sm text-copy-65">
           {rewardLine}. Points are granted only after a correct answer.

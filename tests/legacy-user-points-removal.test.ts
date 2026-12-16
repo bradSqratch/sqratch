@@ -101,7 +101,7 @@ test("getUserPointsOverview sources spendable/lifetime totals from the point acc
   const source = readSource("src/lib/points.ts");
 
   const overviewMatch = source.match(
-    /export async function getUserPointsOverview\(userId: string, take = 25\) \{[\s\S]*/,
+    /export async function getUserPointsOverview\(userId: string\) \{[\s\S]*/,
   );
   assert.ok(overviewMatch, "expected to find getUserPointsOverview");
   const body = overviewMatch![0];

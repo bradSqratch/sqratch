@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { PageCard } from "@/components/experience/experience-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { FUNNEL_CAPTION, parseFunnelStages, type FunnelStage } from "@/lib/analytics-funnel";
 
@@ -57,8 +56,8 @@ export function FunnelStageCounts({ endpoint, filters }: { endpoint: string; fil
   const empty = stages !== null && stages.every((stage) => !stage.count);
 
   return (
-    <PageCard>
-      <h2 className="text-xl font-semibold">Stage counts</h2>
+    <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 text-ink backdrop-blur-xl">
+      <h2 className="text-lg font-semibold">Stage counts</h2>
       <p className="mt-1 text-sm text-copy-65">{FUNNEL_CAPTION}</p>
       {error ? (
         <div role="alert" className="mt-3 flex flex-wrap items-center gap-3">
@@ -102,6 +101,6 @@ export function FunnelStageCounts({ endpoint, filters }: { endpoint: string; fil
           </table>
         </div>
       )}
-    </PageCard>
+    </div>
   );
 }

@@ -754,7 +754,7 @@ export class ShopifyCommerceAdapter implements CommerceAdapter {
   /**
    * Handles every variant of `GetValidAccessTokenResult` explicitly. The
    * `never` assignment below is an exhaustiveness guard: if that union ever
-   * grows beyond `NEEDS_RECONNECT` / `NOT_CONNECTED`, this file fails to
+   * grows beyond `NEEDS_RECONNECT` / `NOT_CONNECTED` / `TEMPORARILY_UNAVAILABLE`, this file fails to
    * compile until it is updated to handle the new case.
    */
   private resolveAccessToken(result: GetValidAccessTokenResult): string {
@@ -775,6 +775,15 @@ export class ShopifyCommerceAdapter implements CommerceAdapter {
         CommerceProvider.SHOPIFY,
         "Shopify is not connected for this brand.",
         result.reason,
+      );
+    }
+
+    if (result.reason === "TEMPORARILY_UNAVAILABLE") {
+      throw new CommerceProviderApiError(
+        CommerceProvider.SHOPIFY,
+        "Shopify is temporarily unavailable. Try again.",
+        result.reason,
+        503,
       );
     }
 

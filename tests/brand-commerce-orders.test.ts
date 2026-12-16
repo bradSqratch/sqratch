@@ -86,7 +86,7 @@ describe("30-33. brandCommerceOrdersGetImpl", () => {
           orderRow({ id: "o3", createdAt: new Date("2026-01-01T00:00:00.000Z") }),
         ],
       },
-      { provider: null, financialStatus: null, attributed: null, cursor: null, limit: "2" },
+      { provider: null, financialStatus: null, attributed: null, cursor: null, limit: "2", sort: "received" },
     );
     const body = await res.json();
     assert.equal(body.data.length, 2);
@@ -201,7 +201,8 @@ describe("30-33. brandCommerceOrdersGetImpl", () => {
       },
       { provider: null, financialStatus: null, attributed: "unattributed", cursor: null, limit: null },
     );
-    assert.deepEqual(capturedWhere, { attributionId: null });
+    // Only providers that CAN attribute orders count a missed match as "unattributed".
+    assert.deepEqual(capturedWhere, { attributionId: null, provider: { in: ["SHOPIFY"] } });
   });
 
   // PHASE 19 REPAIR (P1-3): the list DTO must expose the persisted exponent

@@ -174,6 +174,9 @@ export type OrderListRow = {
   provider: CommerceProvider;
   orderNumber: string | null;
   orderDate: string;
+  /** Optional: an older server omits the two dates below. */
+  storeOrderDate?: string | null;
+  receivedAt?: string;
   financialStatus: CommerceOrderFinancialStatus | null;
   /**
    * PHASE 22 (Commerce7 order reconciliation hardening, Part 5) — surfaced

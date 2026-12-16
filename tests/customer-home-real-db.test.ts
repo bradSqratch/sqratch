@@ -131,6 +131,6 @@ test("the dashboard route serves the customer home only to customers and leaves 
   const source = readFileSync("src/app/api/me/dashboard-summary/route.ts", "utf8");
   assert.match(source, /loadCustomerHome\(userId\)/);
   assert.match(source, /getAdminCards\(\)/);
-  assert.match(source, /getBrandAdminCards\(userId\)/);
+  assert.match(source, /getBrandAdminCards\(\s*userId,/); // userId first; the expected-brand guard is a second argument
   assert.match(source, /getCreatorCards\(userId\)/);
 });

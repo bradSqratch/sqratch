@@ -26,11 +26,17 @@ import {
   buildOrderDateWhere,
   buildOrderListWhere,
   buildOrderNumberWhere,
+  buildStoreOrderCursorWhere,
+  cursorWhereForSort,
+  decodeStoreOrderCursor,
+  encodeStoreOrderCursor,
   MAX_ORDER_NUMBER_SEARCH_LENGTH,
   normalizeConnectionIdFilter,
   normalizeOrderFulfillmentStatusFilter,
   normalizeOrderNumberSearch,
+  orderByForSort,
   parseOrderDateRange,
+  parseOrderSort,
 } from "../src/lib/commerce/order-list";
 import {
   isOrderListRow,
@@ -195,7 +201,10 @@ describe("PHASE B — filters", () => {
 
     const unattributed = capturingDeps();
     await brandCommerceOrdersGetImpl(unattributed.deps, { attributed: "unattributed" });
-    assert.deepEqual(unattributed.captured.input?.attributionWhere, { attributionId: null });
+    assert.deepEqual(unattributed.captured.input?.attributionWhere, {
+      attributionId: null,
+      provider: { in: ["SHOPIFY"] },
+    });
   });
 
   test("an unknown enum value is IGNORED (no filter), never turned into a match-nothing query", async () => {
@@ -229,7 +238,7 @@ describe("PHASE B — filters", () => {
     assert.equal(input?.connectionId, "conn-1");
     assert.equal(input?.financialStatus, "PARTIALLY_REFUNDED");
     assert.equal(input?.fulfillmentStatus, "FULFILLED");
-    assert.deepEqual(input?.attributionWhere, { attributionId: null });
+    assert.deepEqual(input?.attributionWhere, { attributionId: null, provider: { in: ["SHOPIFY"] } });
     assert.ok(input?.orderNumberWhere.orderNumber);
     assert.ok(input?.dateWhere.OR);
   });
@@ -345,7 +354,7 @@ describe("PHASE B — cursor pagination", () => {
       JSON.stringify({ createdAt: "2026-08-26T00:00:00.000Z", id: "order-1" }),
       "utf8",
     ).toString("base64url");
-    await brandCommerceOrdersGetImpl(deps, { cursor, financialStatus: "PAID" });
+    await brandCommerceOrdersGetImpl(deps, { cursor, financialStatus: "PAID", sort: "received" });
     assert.ok(captured.input?.cursorWhere, "cursor must reach the query");
     assert.ok(Array.isArray(captured.input?.cursorWhere?.OR), "keyset predicate, not an offset");
     assert.equal(captured.input?.financialStatus, "PAID", "filters must compose with the cursor");
@@ -492,7 +501,7 @@ describe("PHASE B — provider parity and the Commerce7 partial-refund case", ()
       [
         "attributed", "connectionId", "currencyCode", "financialStatus", "fulfillmentStatus",
         "id", "minorUnitExponent", "netRevenueMinor", "orderDate", "orderNumber", "provider",
-        "totalMinor", "totalRefundedMinor", "updatedAt",
+        "receivedAt", "storeOrderDate", "totalMinor", "totalRefundedMinor", "updatedAt",
       ].sort(),
     );
   });
@@ -699,7 +708,8 @@ describe("PHASE B — order explorer client wiring", () => {
     const rowStart = source.indexOf("function OrderExplorerRow(");
     const rowBody = source.slice(rowStart, rowStart + 2200);
     assert.match(rowBody, /<a\s/);
-    assert.match(rowBody, /href=\{`\/dashboard\/brand\/commerce\/orders\/\$\{row\.id\}`\}/);
+    // The detail link carries the sanitized list filters so Back returns to the same view.
+    assert.match(rowBody, /href=\{`\/dashboard\/brand\/commerce\/orders\/\$\{row\.id\}\$\{listQuery/);
     assert.match(rowBody, /focus-visible:ring/);
   });
 
@@ -848,6 +858,8 @@ describe("PHASE B — deep-linked filters are seeded from the URL", () => {
     const imports = orderList.match(/^import .*/gm) ?? [];
     assert.ok(imports.length > 0, "expected order-list.ts to have at least one import");
     for (const line of imports) {
+      // order-attribution.ts has no imports at all, so it is safe for the client bundle.
+      if (/from "\.\/order-attribution"/.test(line)) continue;
       assert.match(line, /^import type /, `non-type import would reach the client bundle: ${line}`);
     }
   });
@@ -864,5 +876,72 @@ describe("PHASE B — deep-linked filters are seeded from the URL", () => {
     assert.match(drilldown, /params\.set\("attributed", scope\.attributed\)/);
     // The earlier, inert name must not come back.
     assert.doesNotMatch(analytics, /orders\?attribution=/);
+  });
+});
+
+describe("order list sort and cursors", () => {
+  test("store date is the default, newest first, with undated orders last", () => {
+    assert.equal(parseOrderSort(null), "store");
+    assert.equal(parseOrderSort(""), "store");
+    assert.equal(parseOrderSort("received"), "received");
+    assert.equal(parseOrderSort("nonsense"), null);
+    assert.deepEqual(orderByForSort("store"), [
+      { providerCreatedAt: { sort: "desc", nulls: "last" } },
+      { createdAt: "desc" },
+      { id: "desc" },
+    ]);
+    assert.deepEqual(orderByForSort("received"), [{ createdAt: "desc" }, { id: "desc" }]);
+  });
+
+  test("an unknown sort is rejected with INVALID_SORT", async () => {
+    const { deps } = capturingDeps();
+    const response = await brandCommerceOrdersGetImpl(deps, { sort: "oldest" });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).code, "INVALID_SORT");
+  });
+
+  test("the sort reaches the query, defaulting to store", async () => {
+    const first = capturingDeps();
+    await brandCommerceOrdersGetImpl(first.deps, {});
+    assert.equal(first.captured.input?.sort, "store");
+    const second = capturingDeps();
+    await brandCommerceOrdersGetImpl(second.deps, { sort: "received" });
+    assert.equal(second.captured.input?.sort, "received");
+  });
+
+  test("a cursor made for the other sort restarts at page 1", () => {
+    const legacy = Buffer.from(JSON.stringify({ createdAt: "2026-08-26T00:00:00.000Z", id: "a" })).toString("base64url");
+    const store = encodeStoreOrderCursor({ p: "2026-08-20T00:00:00.000Z", c: "2026-08-26T00:00:00.000Z", id: "a" });
+    assert.equal(cursorWhereForSort("store", legacy), null);
+    assert.equal(cursorWhereForSort("received", store), null);
+    assert.ok(cursorWhereForSort("store", store));
+    assert.ok(cursorWhereForSort("received", legacy));
+  });
+
+  test("the store keyset covers dated rows, ties and undated rows", () => {
+    const dated = buildStoreOrderCursorWhere({ v: 2, s: "store", p: "2026-08-20T00:00:00.000Z", c: "2026-08-26T00:00:00.000Z", id: "b" });
+    const branches = dated.OR as Prisma.CommerceOrderWhereInput[];
+    assert.equal(branches.length, 3);
+    assert.deepEqual(branches[0], { providerCreatedAt: { lt: new Date("2026-08-20T00:00:00.000Z") } });
+    assert.deepEqual(branches[2], { providerCreatedAt: null }, "every undated row follows every dated row");
+    const undated = buildStoreOrderCursorWhere({ v: 2, s: "store", p: null, c: "2026-08-26T00:00:00.000Z", id: "b" });
+    assert.deepEqual((undated.AND as Prisma.CommerceOrderWhereInput[])[0], { providerCreatedAt: null });
+  });
+
+  test("the next cursor carries the store date of the last row, or null when it has none", async () => {
+    const rows = [
+      { id: "o1", providerCreatedAt: new Date("2026-08-20T00:00:00.000Z"), createdAt: new Date("2026-08-26T00:00:00.000Z") },
+      { id: "o2", providerCreatedAt: null, createdAt: new Date("2026-08-25T00:00:00.000Z") },
+      { id: "o3", providerCreatedAt: null, createdAt: new Date("2026-08-24T00:00:00.000Z") },
+    ];
+    const { deps } = capturingDeps();
+    const response = await brandCommerceOrdersGetImpl(
+      { ...deps, findOrders: async () => rows.map((row) => ({ ...dbRow(), ...row })) as never },
+      { limit: "2" },
+    );
+    const body = await response.json();
+    const decoded = decodeStoreOrderCursor(body.meta.nextCursor);
+    assert.deepEqual(decoded, { v: 2, s: "store", p: null, c: "2026-08-25T00:00:00.000Z", id: "o2" });
+    assert.equal(body.meta.sort, "store");
   });
 });

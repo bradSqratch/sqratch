@@ -1,12 +1,30 @@
 "use client";
 
 import { buildUrlFilterQuery } from "@/hooks/use-url-filters";
+import {
+  buildStoreLabels,
+  describeOrderRowDates,
+  listActiveSecondaryFilters,
+  sanitizeOrderListReturnQuery,
+  summarizeActiveFilters,
+} from "@/lib/commerce/order-list-view";
+import {
+  ORDER_ATTRIBUTION_LABELS,
+  classifyOrderAttribution,
+  providerSupportsOrderAttribution,
+} from "@/lib/commerce/order-attribution";
 import { useBrandFetch } from "@/components/brand/brand-fetch";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, History } from "lucide-react";
 import { BrandPageShell } from "@/components/brand/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
-import { PageCard } from "@/components/experience/experience-shell";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { describeOrderCoverage } from "@/lib/commerce/order-coverage";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatMoneyDisplay } from "@/lib/commerce/money";
@@ -441,26 +459,26 @@ function ReconcileCustomRangeControl({
     <div className="space-y-3 rounded-xl border border-edge/10 bg-inset/20 p-3">
       <p className="text-xs text-copy-50">Reconcile a specific historical date/time range</p>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-xs text-copy-55">
+        <label className="block space-y-1.5 text-xs font-medium text-copy-70">
           <span>From</span>
-          <Input
+          <input
             type="datetime-local"
             value={fromValue}
             max={maxDateTimeLocal}
             onChange={(e) => setFromValue(e.target.value)}
             disabled={disabled || running}
-            className="border-edge/10 bg-inset/20 text-ink"
+            className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
           />
         </label>
-        <label className="space-y-1 text-xs text-copy-55">
+        <label className="block space-y-1.5 text-xs font-medium text-copy-70">
           <span>To</span>
-          <Input
+          <input
             type="datetime-local"
             value={toValue}
             max={maxDateTimeLocal}
             onChange={(e) => setToValue(e.target.value)}
             disabled={disabled || running}
-            className="border-edge/10 bg-inset/20 text-ink"
+            className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
           />
         </label>
       </div>
@@ -565,14 +583,26 @@ function ConnectionOrderOperationsCard({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-xl border border-edge/10 bg-inset/20 p-3">
-          <p className="text-xs text-copy-50">Attributed to a SQRATCH click</p>
-          <p className="mt-1 text-lg font-semibold text-copy-85">{summary.attributedOrderCount}</p>
-        </div>
-        <div className="rounded-xl border border-edge/10 bg-inset/20 p-3">
-          <p className="text-xs text-copy-50">Unattributed</p>
-          <p className="mt-1 text-lg font-semibold text-copy-85">{summary.unattributedOrderCount}</p>
-        </div>
+        {providerSupportsOrderAttribution(summary.provider) ? (
+          <>
+            <div className="rounded-xl border border-edge/10 bg-inset/20 p-3">
+              <p className="text-xs text-copy-50">Attributed to a SQRATCH click</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums text-copy-85">{summary.attributedOrderCount}</p>
+            </div>
+            <div className="rounded-xl border border-edge/10 bg-inset/20 p-3">
+              <p className="text-xs text-copy-50">Unattributed</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums text-copy-85">{summary.unattributedOrderCount}</p>
+            </div>
+          </>
+        ) : (
+          // This provider cannot attribute orders yet: a count here would read as missed sales.
+          <div className="rounded-xl border border-edge/10 bg-inset/20 p-3 sm:col-span-2">
+            <p className="text-xs text-copy-50">Attribution to a SQRATCH click</p>
+            <p className="mt-1 text-sm font-medium text-amber-700 dark:text-amber-300">
+              Not available for this store yet
+            </p>
+          </div>
+        )}
       </div>
 
       {summary.provider === "COMMERCE7" ? (
@@ -842,6 +872,8 @@ type OrderExplorerFilters = {
   dateTo: string;
   /** "" is the default (store order date); `ingested` compares on the date SQRATCH received the order. */
   dateBasis: string;
+  /** "" is the default (store order date); `received` orders by when SQRATCH received the order. */
+  sort: string;
 };
 
 const EMPTY_FILTERS: OrderExplorerFilters = {
@@ -854,6 +886,7 @@ const EMPTY_FILTERS: OrderExplorerFilters = {
   dateFrom: "",
   dateTo: "",
   dateBasis: "",
+  sort: "",
 };
 
 const FINANCIAL_STATUS_OPTIONS: Array<{ value: CommerceOrderFinancialStatus; label: string }> = [
@@ -890,6 +923,7 @@ function buildOrderQuery(filters: OrderExplorerFilters, cursor: string | null, l
   if (filters.dateFrom) params.set("dateFrom", new Date(filters.dateFrom).toISOString());
   if (filters.dateTo) params.set("dateTo", new Date(filters.dateTo).toISOString());
   if (filters.dateBasis) params.set("dateBasis", filters.dateBasis);
+  if (filters.sort === "received") params.set("sort", "received");
   if (cursor) params.set("cursor", cursor);
   return params.toString();
 }
@@ -897,7 +931,7 @@ function buildOrderQuery(filters: OrderExplorerFilters, cursor: string | null, l
 const ORDER_EXPLORER_PAGE_SIZE = 20;
 
 /** Only these filters may be seeded from the URL, and only with values the server accepts. */
-const URL_SEEDABLE_ATTRIBUTION = new Set(["attributed", "unattributed"]);
+const URL_SEEDABLE_ATTRIBUTION = new Set(["attributed", "unattributed", "unavailable"]);
 
 /**
  * Reads the filters another page deep-linked with (e.g. Brand Analytics'
@@ -916,6 +950,13 @@ const URL_SEEDABLE_ATTRIBUTION = new Set(["attributed", "unattributed"]);
 function readFiltersFromUrl(search: string): Partial<OrderExplorerFilters> {
   const params = new URLSearchParams(search);
   const seeded: Partial<OrderExplorerFilters> = {};
+
+  // The store, so Back/refresh/shared links keep the same scope. The server re-validates that it
+  // belongs to this brand (a foreign id answers STORE_NOT_FOUND, never a widened list).
+  const connectionId = params.get("connectionId");
+  if (connectionId && /^[A-Za-z0-9_-]{1,64}$/.test(connectionId)) {
+    seeded.connectionId = connectionId;
+  }
 
   const attributed = params.get("attributed");
   if (attributed && URL_SEEDABLE_ATTRIBUTION.has(attributed)) {
@@ -949,6 +990,7 @@ function readFiltersFromUrl(search: string): Partial<OrderExplorerFilters> {
   if (period.dateFrom) seeded.dateFrom = instantToDateTimeLocalValue(period.dateFrom);
   if (period.dateTo) seeded.dateTo = instantToDateTimeLocalValue(period.dateTo);
   if (period.dateBasis === "ingested") seeded.dateBasis = "ingested";
+  if (params.get("sort") === "received") seeded.sort = "received";
 
   return seeded;
 }
@@ -969,11 +1011,10 @@ function readFiltersFromUrl(search: string): Partial<OrderExplorerFilters> {
  * inventing reverse-offset queries, which would be both fragile and O(n) on
  * the database.
  *
- * SORT ORDER is by SQRATCH ingestion time (`createdAt`), which is what the
- * server's keyset is built on — see `order-list.ts`'s CURSOR FIELD CHOICE
- * note for why the nullable provider timestamp cannot be the keyset. The
- * column header says so explicitly rather than implying the list is sorted
- * by business order date, which for backfilled history it is not.
+ * SORT ORDER defaults to the store's own order date, newest first, with undated
+ * orders last; "Received by SQRATCH" switches to ingestion time. The server
+ * keyset follows the chosen sort (see `order-list.ts`), and the caption below
+ * the heading always says which one is on screen.
  */
 function OrderExplorer({
   refreshToken,
@@ -988,6 +1029,8 @@ function OrderExplorer({
   // when `applied` changes, never on an unrelated keystroke.
   const [draft, setDraft] = useState<OrderExplorerFilters>(EMPTY_FILTERS);
   const [applied, setApplied] = useState<OrderExplorerFilters>(EMPTY_FILTERS);
+  // Secondary filters sit in a collapsible panel; it opens by default when one is active from the URL.
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const [rows, setRows] = useState<OrderListRow[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasNextPage, setHasNextPage] = useState(false);
@@ -1001,6 +1044,8 @@ function OrderExplorer({
   const [cursorStack, setCursorStack] = useState<Array<string | null>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The requested store is not this brand's (or is gone): ask for a new choice, show no orders.
+  const [storeUnavailable, setStoreUnavailable] = useState(false);
   // Guards against a slow, superseded request landing after a newer one.
   const requestSeq = useRef(0);
 
@@ -1009,6 +1054,7 @@ function OrderExplorer({
       const seq = ++requestSeq.current;
       setLoading(true);
       setError(null);
+      setStoreUnavailable(false);
       try {
         // This endpoint genuinely needs BOTH `data` and `meta`, so it
         // deliberately does not use the unwrapping `fetchJson` helper (which
@@ -1019,6 +1065,12 @@ function OrderExplorer({
         );
         const json = await response.json().catch(() => null);
         if (seq !== requestSeq.current) return; // superseded
+        if (response.status === 404 && json?.code === "STORE_NOT_FOUND") {
+          setRows([]);
+          setHasNextPage(false);
+          setStoreUnavailable(true);
+          return;
+        }
         if (!response.ok) {
           // The server's own message is surfaced for the validated 400s
           // (bad date, inverted range, over-long search) so the operator
@@ -1061,6 +1113,7 @@ function OrderExplorer({
     if (Object.keys(seeded).length === 0) return;
     setDraft((current) => ({ ...current, ...seeded }));
     setApplied((current) => ({ ...current, ...seeded }));
+    if (listActiveSecondaryFilters(seeded).length > 0) setMoreFiltersOpen(true);
   }, []);
 
   // Keeps the applied filters in the URL so a refresh or shared link shows the same
@@ -1078,15 +1131,17 @@ function OrderExplorer({
       return date && !Number.isNaN(date.getTime()) ? date.toISOString() : "";
     };
     const query = buildUrlFilterQuery(
-      { attributed: "", financialStatus: "", fulfillmentStatus: "", dateFrom: "", dateTo: "", dateBasis: "" },
+      { connectionId: "", attributed: "", financialStatus: "", fulfillmentStatus: "", dateFrom: "", dateTo: "", dateBasis: "", sort: "" },
       new URLSearchParams(window.location.search),
       {
+        connectionId: applied.connectionId,
         attributed: applied.attributed,
         financialStatus: applied.financialStatus,
         fulfillmentStatus: applied.fulfillmentStatus,
         dateFrom: iso(applied.dateFrom),
         dateTo: iso(applied.dateTo),
         dateBasis: applied.dateBasis,
+        sort: applied.sort,
       },
     );
     window.history.replaceState(null, "", query ? `${window.location.pathname}?${query}` : window.location.pathname);
@@ -1135,194 +1190,293 @@ function OrderExplorer({
     void load(applied, previousCursor);
   }
 
-  const filtersAreActive = Object.values(applied).some((value) => value !== "");
+  // The sort is a view choice, not a filter, so it never turns "Reset" on by itself.
+  const { sort: appliedSort, ...appliedFilters } = applied;
+  const filtersAreActive = Object.values(appliedFilters).some((value) => value !== "");
+  // Store names per connection, shown on each row only when there is more than one store to tell apart.
+  const allStoreLabels = buildStoreLabels(connections);
+  const storeNames = connections.length > 1 ? allStoreLabels : new Map<string, string>();
+  // The view a row's detail page returns to. Order numbers never travel; see the sanitizer.
+  const returnQuery = sanitizeOrderListReturnQuery(
+    buildUrlFilterQuery(
+      { connectionId: "", attributed: "", financialStatus: "", fulfillmentStatus: "", dateFrom: "", dateTo: "", dateBasis: "", sort: "" },
+      new URLSearchParams(),
+      {
+        connectionId: applied.connectionId,
+        attributed: applied.attributed,
+        financialStatus: applied.financialStatus,
+        fulfillmentStatus: applied.fulfillmentStatus,
+        dateFrom: applied.dateFrom ? new Date(applied.dateFrom).toISOString() : "",
+        dateTo: applied.dateTo ? new Date(applied.dateTo).toISOString() : "",
+        dateBasis: applied.dateBasis,
+        sort: applied.sort,
+      },
+    ),
+  );
 
   return (
-    <PageCard>
+    <div className="rounded-2xl border border-edge/15 bg-glass-6 p-5 backdrop-blur-xl">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-sm font-semibold text-copy-85">Orders</p>
-        <p className="text-[11px] text-copy-40">Newest first, by the time SQRATCH ingested the order</p>
+        <h2 className="text-base font-semibold text-ink">Orders</h2>
+        <p className="text-xs text-copy-50">
+          {appliedSort === "received"
+            ? "Newest first, by when SQRATCH received the order"
+            : "Newest first, by the store's order date"}
+        </p>
       </div>
 
       {/* ---------------- Filter toolbar ---------------- */}
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-4 grid items-start gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
         {connections.length > 1 ? (
-          <label className="space-y-1 text-xs text-copy-55">
-            <span>Store</span>
-            <select
-              value={draft.connectionId}
-              onChange={(e) => setDraft((d) => ({ ...d, connectionId: e.target.value }))}
-              className="h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-            >
-              <option value="">All stores</option>
-              {connections.map((connection) => (
-                <option key={connection.connectionId} value={connection.connectionId}>
-                  {PROVIDER_LABELS[connection.provider]} — {connection.displayName || connection.externalAccountId}
-                </option>
-              ))}
-            </select>
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Store</span>
+            <div className="relative">
+              <select
+                value={draft.connectionId}
+                onChange={(e) => setDraft((d) => ({ ...d, connectionId: e.target.value }))}
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">All stores</option>
+                {connections.map((connection) => (
+                  <option key={connection.connectionId} value={connection.connectionId}>
+                    {PROVIDER_LABELS[connection.provider]} — {allStoreLabels.get(connection.connectionId)}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
           </label>
         ) : null}
 
-        <label className="space-y-1 text-xs text-copy-55">
-          <span>Order number</span>
-          <Input
-            value={draft.orderNumber}
-            onChange={(e) => setDraft((d) => ({ ...d, orderNumber: e.target.value }))}
-            // Bounded here as well as server-side; the server is authoritative.
-            maxLength={MAX_ORDER_NUMBER_SEARCH_LENGTH}
-            placeholder="e.g. 1002"
-            className="border-edge/10 bg-inset/20 text-ink"
-          />
-        </label>
-
-        <label className="space-y-1 text-xs text-copy-55">
-          <span>Payment status</span>
-          <select
-            value={draft.financialStatus}
-            onChange={(e) => setDraft((d) => ({ ...d, financialStatus: e.target.value }))}
-            className="h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-          >
-            <option value="">Any payment status</option>
-            {FINANCIAL_STATUS_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="space-y-1 text-xs text-copy-55">
-          <span>Fulfillment status</span>
-          <select
-            value={draft.fulfillmentStatus}
-            onChange={(e) => setDraft((d) => ({ ...d, fulfillmentStatus: e.target.value }))}
-            className="h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-          >
-            <option value="">Any fulfillment status</option>
-            {FULFILLMENT_STATUS_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="space-y-1 text-xs text-copy-55">
-          <span>Attribution</span>
-          <select
-            value={draft.attributed}
-            onChange={(e) => setDraft((d) => ({ ...d, attributed: e.target.value }))}
-            className="h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-          >
-            <option value="">All orders</option>
-            <option value="attributed">Attributed</option>
-            <option value="unattributed">Unattributed</option>
-          </select>
-        </label>
-
-        <label className="space-y-1 text-xs text-copy-55">
-          <span>Order date from</span>
-          <Input
+        <label className="block space-y-1.5">
+          <span className="block text-xs font-medium text-copy-70">Order date from</span>
+          <input
             type="datetime-local"
             value={draft.dateFrom}
             onChange={(e) => setDraft((d) => ({ ...d, dateFrom: e.target.value }))}
-            className="border-edge/10 bg-inset/20 text-ink"
+            className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
           />
         </label>
 
-        <label className="space-y-1 text-xs text-copy-55">
-          <span>Order date to</span>
-          <Input
+        <label className="block space-y-1.5">
+          <span className="block text-xs font-medium text-copy-70">Order date to</span>
+          <input
             type="datetime-local"
             value={draft.dateTo}
             onChange={(e) => setDraft((d) => ({ ...d, dateTo: e.target.value }))}
-            className="border-edge/10 bg-inset/20 text-ink"
+            className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
           />
         </label>
 
-        <label className="space-y-1 text-xs text-copy-55">
-          <span>Order date basis</span>
-          <select
-            value={draft.dateBasis}
-            onChange={(e) => setDraft((d) => ({ ...d, dateBasis: e.target.value }))}
-            className="h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-          >
-            <option value="">Date the store recorded (recommended)</option>
-            <option value="ingested">Date SQRATCH received the order</option>
-          </select>
+        <label className="block space-y-1.5">
+          <span className="block text-xs font-medium text-copy-70">Order date basis</span>
+          <div className="relative">
+            <select
+              value={draft.dateBasis}
+              onChange={(e) => setDraft((d) => ({ ...d, dateBasis: e.target.value }))}
+              className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            >
+              <option value="">Date the store recorded (recommended)</option>
+              <option value="ingested">Date SQRATCH received the order</option>
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+          </div>
         </label>
       </div>
-      <p className="mt-2 text-[11px] text-copy-40">
-        {orderExplorerDateBasisCaption(applied.dateBasis === "ingested" ? "ingested" : "provider")}
-      </p>
 
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        <Button
-          onClick={applyFilters}
-          disabled={loading}
-          className="rounded-full border border-edge bg-primary text-primary-foreground hover:bg-primary/90"
-        >
-          Apply filters
-        </Button>
-        {filtersAreActive ? (
+      {/* Secondary filters live in a collapsible panel. The fields stay mounted while it is closed, so
+          collapsing never resets the draft or applied filters, the URL sync or the cursor stack. */}
+      <details
+        open={moreFiltersOpen}
+        onToggle={(e) => setMoreFiltersOpen(e.currentTarget.open)}
+        className="group mt-3.5 rounded-lg border border-edge/10 bg-inset/10"
+      >
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm text-copy-80 outline-none hover:bg-glass-5 focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+          <span className="min-w-0 break-words">
+            {summarizeActiveFilters(applied)}
+            {JSON.stringify(draft) !== JSON.stringify(applied) ? " (unapplied changes)" : ""}
+          </span>
+          <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-copy-55 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="grid items-start gap-3.5 border-t border-edge/10 p-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Order number</span>
+            <Input
+              value={draft.orderNumber}
+              onChange={(e) => setDraft((d) => ({ ...d, orderNumber: e.target.value }))}
+              // Bounded here as well as server-side; the server is authoritative.
+              maxLength={MAX_ORDER_NUMBER_SEARCH_LENGTH}
+              placeholder="e.g. 1002"
+              className="h-9 rounded-lg border-edge/15 bg-inset/20 text-ink"
+            />
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Payment status</span>
+            <div className="relative">
+              <select
+                value={draft.financialStatus}
+                onChange={(e) => setDraft((d) => ({ ...d, financialStatus: e.target.value }))}
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">Any payment status</option>
+                {FINANCIAL_STATUS_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Fulfillment status</span>
+            <div className="relative">
+              <select
+                value={draft.fulfillmentStatus}
+                onChange={(e) => setDraft((d) => ({ ...d, fulfillmentStatus: e.target.value }))}
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">Any fulfillment status</option>
+                {FULFILLMENT_STATUS_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Attribution</span>
+            <div className="relative">
+              <select
+                value={draft.attributed}
+                onChange={(e) => setDraft((d) => ({ ...d, attributed: e.target.value }))}
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">All orders</option>
+                <option value="attributed">Attributed</option>
+                <option value="unattributed">Unattributed</option>
+                <option value="unavailable">Attribution unavailable</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="block text-xs font-medium text-copy-70">Sort by</span>
+            <div className="relative">
+              <select
+                value={draft.sort}
+                onChange={(e) => setDraft((d) => ({ ...d, sort: e.target.value }))}
+                className="block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">Store order date</option>
+                <option value="received">Received by SQRATCH</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55" />
+            </div>
+          </label>
+        </div>
+      </details>
+
+      <div className="mt-4 flex flex-col gap-3 border-t border-edge/10 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
-            onClick={resetFilters}
+            onClick={applyFilters}
             disabled={loading}
-            variant="outline"
-            className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+            className="h-9 rounded-full border border-edge bg-primary px-4 text-primary-foreground hover:bg-primary/90"
           >
-            Clear filters
+            Apply filters
           </Button>
-        ) : null}
+          {filtersAreActive ? (
+            <Button
+              onClick={resetFilters}
+              disabled={loading}
+              variant="outline"
+              className="h-9 rounded-full border-edge/20 bg-transparent px-4 text-ink hover:bg-glass-10"
+            >
+              Clear filters
+            </Button>
+          ) : null}
+        </div>
+        <p className="text-xs text-copy-50">
+          {orderExplorerDateBasisCaption(applied.dateBasis === "ingested" ? "ingested" : "provider")}
+        </p>
       </div>
 
       {/* ---------------- Results ---------------- */}
-      {loading ? (
-        <p className="mt-4 text-sm text-copy-65">Loading orders...</p>
-      ) : error ? (
-        <p className="mt-4 text-sm text-red-700 dark:text-red-300">{error}</p>
-      ) : rows.length === 0 ? (
-        <p className="mt-4 text-sm text-copy-65">
-          {filtersAreActive
-            ? "No orders match these filters."
-            : "No orders yet."}
-        </p>
-      ) : (
-        <div className="mt-4 space-y-2">
-          {rows.map((row) => (
-            <OrderExplorerRow key={row.id} row={row} />
-          ))}
-        </div>
-      )}
+      <div className="mt-4 border-t border-edge/10 pt-4">
+        {loading ? (
+          <p className="text-sm text-copy-65">Loading orders...</p>
+        ) : storeUnavailable ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-amber-700 dark:text-amber-300">
+            <span>That store isn&apos;t available. Choose a store to see its orders.</span>
+            <button
+              type="button"
+              className="rounded-full border border-amber-500/40 px-3 py-1 text-xs hover:bg-amber-500/10"
+              onClick={() => {
+                const cleared = { ...applied, connectionId: "" };
+                setDraft((d) => ({ ...d, connectionId: "" }));
+                setApplied(cleared);
+              }}
+            >
+              Show all stores
+            </button>
+          </div>
+        ) : error ? (
+          <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+        ) : rows.length === 0 ? (
+          <p className="text-sm text-copy-65">
+            {filtersAreActive
+              ? "No orders match these filters."
+              : "No orders yet."}
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {rows.map((row) => (
+              <OrderExplorerRow
+                key={row.id}
+                row={row}
+                sort={applied.sort}
+                listQuery={returnQuery}
+                storeName={storeNames.get(row.connectionId) ?? null}
+              />
+            ))}
+          </div>
+        )}
 
-      {!loading && !error && (rows.length > 0 || canGoPrevious) ? (
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          {/* Both are disabled while a page is in flight. Without that, a
-              fast double-click on Next pushes TWO entries onto the cursor
-              stack while only one page actually advances (the stale response
-              is discarded by `requestSeq`), leaving the page counter wrong
-              and requiring two Previous clicks to get back one page. */}
-          <Button
-            onClick={goPrevious}
-            disabled={!canGoPrevious || loading}
-            variant="outline"
-            className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
-          >
-            Previous
-          </Button>
-          <Button
-            onClick={goNext}
-            disabled={!hasNextPage || loading}
-            variant="outline"
-            className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
-          >
-            Next
-          </Button>
-          <span className="text-[11px] text-copy-40">Page {cursorStack.length + 1}</span>
-        </div>
-      ) : null}
-    </PageCard>
+        {!loading && !error && (rows.length > 0 || canGoPrevious) ? (
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            {/* Both are disabled while a page is in flight. Without that, a
+                fast double-click on Next pushes TWO entries onto the cursor
+                stack while only one page actually advances (the stale response
+                is discarded by `requestSeq`), leaving the page counter wrong
+                and requiring two Previous clicks to get back one page. */}
+            <Button
+              onClick={goPrevious}
+              disabled={!canGoPrevious || loading}
+              variant="outline"
+              className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+            >
+              Previous
+            </Button>
+            <Button
+              onClick={goNext}
+              disabled={!hasNextPage || loading}
+              variant="outline"
+              className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+            >
+              Next
+            </Button>
+            <span className="text-[11px] text-copy-40">Page {cursorStack.length + 1}</span>
+          </div>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -1337,31 +1491,61 @@ function OrderExplorer({
  * unknown amount/currency/exponent renders as an em dash rather than a
  * fabricated "$0.00".
  */
-function OrderExplorerRow({ row }: { row: OrderListRow }) {
+function OrderExplorerRow({
+  row,
+  sort,
+  listQuery,
+  storeName,
+}: {
+  row: OrderListRow;
+  sort: string;
+  /** Sanitized list filters, carried to the detail page so Back returns to the same view. */
+  listQuery: string;
+  /** The connection's display name, when more than one store is connected. */
+  storeName: string | null;
+}) {
+  const dates = describeOrderRowDates(row, sort);
   const refunded = row.totalRefundedMinor;
   const hasRefund = refunded !== null && refunded !== "0" && !refunded.startsWith("-");
 
   return (
     <a
-      href={`/dashboard/brand/commerce/orders/${row.id}`}
-      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-edge/10 bg-inset/20 p-3 hover:bg-glass-5 focus:outline-none focus-visible:ring-2 focus-visible:ring-edge/40"
+      href={`/dashboard/brand/commerce/orders/${row.id}${listQuery ? `?list=${encodeURIComponent(listQuery)}` : ""}`}
+      className="grid items-center gap-x-4 gap-y-2 rounded-xl border border-edge/10 bg-inset/20 p-3 hover:bg-glass-5 focus:outline-none focus-visible:ring-2 focus-visible:ring-edge/40 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.9fr)]"
     >
       <div className="min-w-0">
-        <p className="text-sm text-copy-80">
-          {row.orderNumber ?? `#${row.id.slice(0, 8)}`} — {PROVIDER_LABELS[row.provider] ?? row.provider}
+        <p className="truncate text-sm text-copy-80">
+          {row.orderNumber ?? `#${row.id.slice(0, 8)}`}
+          <span className="text-copy-45"> &middot; {PROVIDER_LABELS[row.provider] ?? row.provider}</span>
+          {storeName ? <span className="text-copy-45"> &middot; {storeName}</span> : null}
         </p>
         <p className="mt-1 text-xs text-copy-45">
-          {formatDateTime(row.orderDate)} — {row.financialStatus ?? "Unknown"} —{" "}
-          {row.attributed ? "Attributed" : "Unattributed"}
+          {dates.primary.label} {formatDateTime(dates.primary.value)}
+          {dates.secondary ? (
+            <span> &middot; {dates.secondary.label} {formatDateTime(dates.secondary.value)}</span>
+          ) : null}
         </p>
       </div>
-      <div className="flex flex-col items-end gap-1">
+      <p className="text-sm text-copy-75">
+        <span className="text-[11px] text-copy-45 md:hidden">Payment: </span>
+        {row.financialStatus ? FINANCIAL_STATUS_LABELS[row.financialStatus] : "Unknown"}
+      </p>
+      {/* Fulfillment is its own column, never merged into payment: a PAID order can be UNFULFILLED. */}
+      <div>
+        <span
+          className={`rounded-full border px-2.5 py-0.5 text-[11px] ${fulfillmentToneClass(row.fulfillmentStatus)}`}
+        >
+          {row.fulfillmentStatus ? FULFILLMENT_STATUS_LABELS[row.fulfillmentStatus] : "Unknown"}
+        </span>
+      </div>
+      <p className={`text-xs ${classifyOrderAttribution(row) === "unavailable" ? "text-amber-700 dark:text-amber-300" : "text-copy-55"}`}>
+        {ORDER_ATTRIBUTION_LABELS[classifyOrderAttribution(row)]}
+      </p>
+      <div className="md:text-right">
         <p className="text-sm text-copy-80 tabular-nums">
           {formatMoneyDisplay(row.totalMinor, row.currencyCode, row.minorUnitExponent)}
         </p>
-        {/* Refunded/net are shown ONLY when money has actually been refunded
-            — a zero-refund order would otherwise carry two redundant lines
-            (net always equals gross there). */}
+        {/* Refunded/net only when money was actually refunded; otherwise net always equals gross. */}
         {hasRefund ? (
           <>
             <p className="text-[11px] text-amber-700 dark:text-amber-200/80 tabular-nums">
@@ -1372,14 +1556,6 @@ function OrderExplorerRow({ row }: { row: OrderListRow }) {
             </p>
           </>
         ) : null}
-        {/* PHASE 22, Part 5 — fulfillment is a SEPARATE badge, never
-            merged into the financial-status text above: a PAID order
-            can be UNFULFILLED and vice versa. */}
-        <span
-          className={`rounded-full border px-2.5 py-0.5 text-[11px] ${fulfillmentToneClass(row.fulfillmentStatus)}`}
-        >
-          {row.fulfillmentStatus ? FULFILLMENT_STATUS_LABELS[row.fulfillmentStatus] : "Unknown"}
-        </span>
       </div>
     </a>
   );
@@ -1439,49 +1615,111 @@ export function BrandCommerceOrdersClient() {
     };
   }, [refreshToken]);
 
+  const [detailsOpen, setDetailsOpen] = useState(false);
+
   return (
-    <BrandPageShell
-      title="Order operations"
-      description="Per-connection order ingestion, webhook health, and attribution status."
-    >
-      <PageCard>
-        {loading ? (
-          <p className="text-sm text-copy-65">Loading order operations...</p>
-        ) : error ? (
-          <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
-        ) : !summary || summary.connections.length === 0 ? (
-          <p className="text-sm text-copy-65">
-            No commerce connections yet.{" "}
-            <a href="/dashboard/brand/commerce" className="underline hover:text-copy-80">
-              Set one up from the Store page.
-            </a>
-          </p>
-        ) : (
-          <div className="space-y-4">
-            {!summary.complete ? (
-              <p className="rounded-xl border border-amber-400/25 bg-amber-400/10 p-3 text-xs text-amber-700 dark:text-amber-200/90">
-                Some connection data could not be loaded — this list may be incomplete. Reload to try
-                again.
-              </p>
-            ) : null}
-            {summary.connections.map((connectionSummary) => (
-              <ConnectionOrderOperationsCard
-                key={connectionSummary.connectionId}
-                summary={connectionSummary}
-                onReconciled={() => setRefreshToken((token) => token + 1)}
-                activityRefreshToken={refreshToken}
-              />
-            ))}
-            <Button asChild variant="outline" className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10">
-              <a href="/dashboard/brand/commerce">Back to Store</a>
-            </Button>
+    <BrandPageShell title="Orders" description="Orders from your connected stores.">
+      {/* One coverage line per store: how far the list can be trusted. */}
+      {summary && summary.connections.length > 0 ? (() => {
+        const coverages = summary.connections.map((connection) => ({
+          connectionId: connection.connectionId,
+          ...describeOrderCoverage({
+            provider: connection.provider,
+            status: connection.status,
+            latestOrderIngestedAt: connection.latestOrderIngestedAt,
+            latestWebhookProcessedAt: connection.latestWebhookProcessedAt,
+            orderReceiverConfigured: connection.orderReceiverConfigured ?? undefined,
+            complete: summary.complete,
+          }),
+        }));
+        const hasWarning = coverages.some((item) => item.tone === "warning");
+        return (
+          <div
+            className={
+              hasWarning
+                ? "rounded-2xl border border-amber-400/25 bg-amber-500/10 px-5 py-3 text-sm backdrop-blur-xl"
+                : "rounded-2xl border border-edge/15 bg-glass-6 px-5 py-3 text-sm backdrop-blur-xl"
+            }
+          >
+            <ul className="space-y-1" aria-label="Order coverage">
+              {coverages.map((coverage) => (
+                <li
+                  key={coverage.connectionId}
+                  className={coverage.tone === "warning" ? "text-amber-700 dark:text-amber-200" : "text-copy-65"}
+                >
+                  {coverage.text}
+                </li>
+              ))}
+            </ul>
           </div>
-        )}
-      </PageCard>
+        );
+      })() : null}
+      {error ? (
+        <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+          {error}{" "}
+          <button type="button" className="underline" onClick={() => setRefreshToken((token) => token + 1)}>
+            Retry
+          </button>
+        </p>
+      ) : null}
       <OrderExplorer
         refreshToken={refreshToken}
         connections={summary?.connections ?? []}
       />
+      <Collapsible
+        open={detailsOpen}
+        onOpenChange={setDetailsOpen}
+        className="overflow-hidden rounded-2xl border border-edge/15 bg-glass-6 backdrop-blur-xl"
+      >
+        <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-3.5 text-left text-sm transition-colors hover:bg-glass-5">
+          <span className="flex items-center gap-2.5">
+            <History className="size-4 text-copy-60" />
+            <span>
+              <span className="font-medium text-ink">Sync details</span>
+              <span className="text-copy-60"> &middot; ingestion, webhooks and catch-up</span>
+            </span>
+          </span>
+          <span className="flex items-center gap-1.5 text-xs text-copy-65">
+            <span>{detailsOpen ? "Hide" : "Show"}</span>
+            <ChevronDown
+              className={`size-4 transition-transform duration-200 ${detailsOpen ? "rotate-180" : ""}`}
+            />
+          </span>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="space-y-4 border-t border-edge/10 px-5 py-4">
+            {loading ? (
+              <p className="text-sm text-copy-65">Loading order operations...</p>
+            ) : !summary || summary.connections.length === 0 ? (
+              <p className="text-sm text-copy-65">
+                No commerce connections yet.{" "}
+                <a href="/dashboard/brand/commerce" className="underline hover:text-copy-80">
+                  Set one up from the Store page.
+                </a>
+              </p>
+            ) : (
+              <>
+                {!summary.complete ? (
+                  <p className="rounded-xl border border-amber-400/25 bg-amber-400/10 p-3 text-xs text-amber-700 dark:text-amber-200/90">
+                    Some connection data could not be loaded — this list may be incomplete. Reload to try
+                    again.
+                  </p>
+                ) : null}
+                {detailsOpen
+                  ? summary.connections.map((connectionSummary) => (
+                      <ConnectionOrderOperationsCard
+                        key={connectionSummary.connectionId}
+                        summary={connectionSummary}
+                        onReconciled={() => setRefreshToken((token) => token + 1)}
+                        activityRefreshToken={refreshToken}
+                      />
+                    ))
+                  : null}
+              </>
+            )}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     </BrandPageShell>
   );
 }

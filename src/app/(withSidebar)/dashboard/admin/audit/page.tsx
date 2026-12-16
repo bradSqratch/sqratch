@@ -7,7 +7,24 @@ import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
 import { ADMIN_AUDIT_ACTIONS, ADMIN_AUDIT_TARGET_TYPES } from "@/lib/admin-audit";
 
-const selectClass = "h-9 rounded-md border border-edge/20 bg-transparent px-3 text-sm text-ink";
+const selectClass = "block h-9 w-full appearance-none rounded-lg border border-edge/15 bg-inset/20 pl-3 pr-9 text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:w-56";
+
+function ChevronIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-copy-55"
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
 
 export default function AdminAuditPage() {
   const [events, setEvents] = useState<AuditPage["data"]>([]);
@@ -46,21 +63,40 @@ export default function AdminAuditPage() {
       title="Audit log"
       description="Read-only record of approval decisions, account access changes and reward claim decisions, newest first. Records made before audit logging began are not listed."
     >
-      <div className="flex flex-wrap gap-3">
-        <label className="flex flex-col gap-1 text-xs text-copy-60">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex min-w-0 flex-col gap-1 text-xs text-copy-60">
           Target
-          <select className={selectClass} value={targetType} onChange={(event) => setTargetType(event.target.value)}>
-            <option value="">All targets</option>
-            {ADMIN_AUDIT_TARGET_TYPES.map((type) => <option key={type} value={type} className="bg-popover text-popover-foreground">{auditTargetLabel(type)}</option>)}
-          </select>
+          <div className="relative">
+            <select className={selectClass} value={targetType} onChange={(event) => setTargetType(event.target.value)}>
+              <option value="">All targets</option>
+              {ADMIN_AUDIT_TARGET_TYPES.map((type) => <option key={type} value={type} className="bg-popover text-popover-foreground">{auditTargetLabel(type)}</option>)}
+            </select>
+            <ChevronIcon />
+          </div>
         </label>
-        <label className="flex flex-col gap-1 text-xs text-copy-60">
+        <label className="flex min-w-0 flex-col gap-1 text-xs text-copy-60">
           Action
-          <select className={selectClass} value={action} onChange={(event) => setAction(event.target.value)}>
-            <option value="">All actions</option>
-            {ADMIN_AUDIT_ACTIONS.map((value) => <option key={value} value={value} className="bg-popover text-popover-foreground">{auditActionLabel(value)}</option>)}
-          </select>
+          <div className="relative">
+            <select className={selectClass} value={action} onChange={(event) => setAction(event.target.value)}>
+              <option value="">All actions</option>
+              {ADMIN_AUDIT_ACTIONS.map((value) => <option key={value} value={value} className="bg-popover text-popover-foreground">{auditActionLabel(value)}</option>)}
+            </select>
+            <ChevronIcon />
+          </div>
         </label>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-9 border-edge/15 bg-transparent text-ink hover:bg-glass-10"
+          disabled={!targetType && !action}
+          onClick={() => {
+            setTargetType("");
+            setAction("");
+          }}
+        >
+          Clear filters
+        </Button>
       </div>
 
       {error && (
@@ -73,7 +109,7 @@ export default function AdminAuditPage() {
         {!loading && events.length === 0 && !error ? (
           <p className="text-sm text-copy-65">No audit events match.</p>
         ) : (
-          <ul className="space-y-2">
+          <ul className="min-w-0 space-y-2 break-words">
             {events.map((event) => <AuditEventRow key={event.id} event={event} showTarget />)}
           </ul>
         )}

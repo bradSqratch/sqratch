@@ -92,7 +92,7 @@ function QuestionCard({
         <span className="rounded-full border border-edge/10 px-3 py-1 text-xs text-copy-65">
           {question.status}
         </span>
-        <p className="text-xs uppercase tracking-[0.24em] text-copy-45">
+        <p className="text-xs uppercase tracking-[0.24em] text-copy-65">
           {question.askedBy.name} • {formatDate(question.createdAt)}
         </p>
       </div>
@@ -109,7 +109,7 @@ function QuestionCard({
               <p className="text-xs uppercase tracking-[0.24em] text-emerald-700 dark:text-emerald-200/70">
                 Answered by {answer.answeredBy.name}
               </p>
-              <p className="mt-2 text-sm leading-6 text-emerald-50/90">
+              <p className="mt-2 text-sm leading-6 text-ink dark:text-emerald-50/90">
                 {answer.body}
               </p>
             </div>
@@ -121,7 +121,7 @@ function QuestionCard({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             placeholder="Write an answer"
-            className="min-h-[120px] border-edge/10 bg-inset/25 text-ink placeholder:text-copy-35"
+            className="min-h-[120px] border-edge/10 bg-inset/25 text-ink placeholder:text-copy-60"
           />
           {error && <p className="text-sm text-red-700 dark:text-red-300">{error}</p>}
           <Button
@@ -209,7 +209,12 @@ export function ExperienceQAClient({
   }
 
   if (error || !data) {
-    return <ErrorView message={error || "Experience not found."} />;
+    return <ErrorView
+        message={error || "Experience not found."}
+        onRetry={reload}
+        href={`/x/${experienceSlug}`}
+        backLabel="Back to experience"
+      />;
   }
 
   return (
@@ -218,11 +223,11 @@ export function ExperienceQAClient({
       activeTab="qa"
       actions={
         <div className="rounded-3xl border border-edge/10 bg-inset/20 p-5">
-          <p className="text-sm text-copy-55">Daily question limit</p>
+          <p className="text-sm text-copy-60">Daily question limit</p>
           <p className="mt-2 text-3xl font-semibold">
             {qaData?.remainingToday ?? data.qaDailyQuestionLimit}
           </p>
-          <p className="mt-2 text-sm text-copy-55">Remaining today</p>
+          <p className="mt-2 text-sm text-copy-60">Remaining today</p>
         </div>
       }
     >
@@ -230,8 +235,7 @@ export function ExperienceQAClient({
         <GatePanel
           experience={data}
           returnTo={`/x/${data.slug}/qa`}
-          title="Q&A Is Locked"
-          description="Log in and unlock the linked campaign to submit questions and see creator answers."
+          surface="qa"
         />
       ) : (
         <div className="space-y-6">
@@ -249,7 +253,7 @@ export function ExperienceQAClient({
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
                   placeholder="Ask your question"
-                  className="min-h-[140px] border-edge/10 bg-inset/25 text-ink placeholder:text-copy-35"
+                  className="min-h-[140px] border-edge/10 bg-inset/25 text-ink placeholder:text-copy-60"
                 />
                 <Button
                   type="submit"

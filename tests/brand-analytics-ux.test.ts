@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { defaultBrandAnalyticsDates, brandAnalyticsDateError } from "../src/lib/commerce/brand-analytics-filters";
+import * as presetHelpers from "../src/lib/commerce/brand-analytics-filters";
+const { defaultBrandAnalyticsDates, brandAnalyticsDateError } = presetHelpers;
 import { resolveCommerceClickAnalyticsDateRange } from "../src/lib/commerce/commerce-click-analytics";
 import * as conversionHelpers from "../src/lib/commerce/conversion-analytics-client";
 
@@ -60,7 +61,7 @@ function pageHarness() {
         getErrorMessage: (error: Error) => error.message,
       };
       if (name === "@/lib/commerce/conversion-analytics-client") return conversionHelpers;
-      if (name === "@/lib/commerce/brand-analytics-filters") return { defaultBrandAnalyticsDates, brandAnalyticsDateError };
+      if (name === "@/lib/commerce/brand-analytics-filters") return presetHelpers;
       if (name === "next/link") return { __esModule: true, default: "a" };
       if (name.startsWith("@/components/")) return new Proxy({}, { get: (_target, key) => String(key) });
       return realRequire(name);

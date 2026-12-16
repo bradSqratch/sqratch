@@ -1,16 +1,29 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { KeyRound } from "lucide-react";
+import { signOut } from "next-auth/react";
+import { toast } from "sonner";
 import {
   deleteUploadedAsset,
   isDefiniteSaveRejection,
   fetchJson,
   getErrorMessage,
 } from "@/components/experience/client-utils";
+import { PasswordInput } from "@/components/auth/password-input";
 import { PageCard } from "@/components/experience/experience-shell";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { signOut } from "next-auth/react";
+import { Label } from "@/components/ui/label";
+import { validatePassword } from "@/lib/password-policy";
 
 type UserProfile = {
   id: string;
@@ -26,35 +39,58 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
   const [passwordSaving, setPasswordSaving] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
+  const [passwordSubmitAttempted, setPasswordSubmitAttempted] = useState(false);
+  const [passwordServerError, setPasswordServerError] = useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  // Bumped to hide every password field again (after a submit attempt or on close).
+  const [passwordHideSignal, setPasswordHideSignal] = useState(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    async function load() {
-      setLoading(true);
-      setError(null);
+  const currentPasswordError =
+    passwordSubmitAttempted && !currentPassword
+      ? "Current password is required."
+      : null;
+  const newPasswordError = newPassword
+    ? (validatePassword(newPassword) ??
+        (currentPassword && newPassword === currentPassword
+          ? "New password must be different from the current password."
+          : null))
+    : passwordSubmitAttempted
+      ? "New password is required."
+      : null;
+  const confirmPasswordError =
+    confirmPassword && newPassword !== confirmPassword
+      ? "New password and confirmation do not match."
+      : passwordSubmitAttempted && !confirmPassword
+        ? "Please confirm your new password."
+        : null;
 
-      try {
-        const data = await fetchJson<UserProfile>("/api/user/profile");
-        setProfile(data);
-        setName(data.name || "");
-        setImageUrl(data.imageUrl || "");
-      } catch (loadError) {
-        setError(getErrorMessage(loadError, "Failed to load profile."));
-      } finally {
-        setLoading(false);
-      }
+  const loadProfile = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+
+    try {
+      const data = await fetchJson<UserProfile>("/api/user/profile");
+      setProfile(data);
+      setName(data.name || "");
+      setImageUrl(data.imageUrl || "");
+    } catch (loadFailure) {
+      setLoadError(getErrorMessage(loadFailure, "Failed to load profile."));
+    } finally {
+      setLoading(false);
     }
-
-    void load();
   }, []);
+
+  useEffect(() => {
+    void loadProfile();
+  }, [loadProfile]);
 
   useEffect(() => {
     return () => {
@@ -81,8 +117,34 @@ export default function ProfilePage() {
     event.target.value = "";
   }
 
+  function handleCancelAvatar() {
+    setPendingAvatarFile(null);
+    if (avatarPreview) {
+      URL.revokeObjectURL(avatarPreview);
+      setAvatarPreview(null);
+    }
+  }
+
+  function handlePasswordDialogOpenChange(open: boolean) {
+    if (!open && passwordSaving) {
+      return;
+    }
+    setPasswordDialogOpen(open);
+    if (!open) {
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordSubmitAttempted(false);
+      setPasswordServerError(null);
+      setPasswordHideSignal((signal) => signal + 1);
+    }
+  }
+
   async function handleSave(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!profile) {
+      return;
+    }
     setSaving(true);
     setError(null);
 
@@ -124,6 +186,7 @@ export default function ProfilePage() {
         URL.revokeObjectURL(avatarPreview);
         setAvatarPreview(null);
       }
+      toast.success("Profile updated.");
     } catch (saveError) {
       if (uploadedImageUrl && isDefiniteSaveRejection(saveError)) {
         await deleteUploadedAsset(uploadedImageUrl);
@@ -140,21 +203,22 @@ export default function ProfilePage() {
 
   async function handleChangePassword(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setPasswordSubmitAttempted(true);
+    setPasswordServerError(null);
+    setPasswordHideSignal((signal) => signal + 1);
+
+    if (
+      !currentPassword ||
+      !newPassword ||
+      Boolean(validatePassword(newPassword)) ||
+      newPassword === currentPassword ||
+      !confirmPassword ||
+      newPassword !== confirmPassword
+    ) {
+      return;
+    }
+
     setPasswordSaving(true);
-    setPasswordError(null);
-    setPasswordSuccess(null);
-
-    if (!currentPassword || !newPassword || !confirmPassword) {
-      setPasswordError("All password fields are required.");
-      setPasswordSaving(false);
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      setPasswordError("New password and confirmation do not match.");
-      setPasswordSaving(false);
-      return;
-    }
 
     try {
       await fetchJson("/api/user/change-password", {
@@ -172,9 +236,10 @@ export default function ProfilePage() {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
+      setPasswordSubmitAttempted(false);
       await signOut({ callbackUrl: "/login" });
     } catch (saveError) {
-      setPasswordError(
+      setPasswordServerError(
         getErrorMessage(saveError, "Failed to change password."),
       );
     } finally {
@@ -184,14 +249,28 @@ export default function ProfilePage() {
 
   return (
     <div className="min-h-screen p-8 text-ink">
-      <h1 className="text-3xl font-semibold">Profile</h1>
+      <h1 className="text-3xl font-semibold">Profile and security</h1>
       <p className="mt-2 text-sm text-copy-65">
-        Manage your display name and profile image.
+        Manage your display name, profile image, and account password.
       </p>
 
       <PageCard className="mt-6">
         {loading ? (
           <p className="text-sm text-copy-65">Loading profile...</p>
+        ) : !profile ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3">
+            <p className="min-w-0 break-words text-sm text-red-700 dark:text-red-300">
+              {loadError ?? "Failed to load profile."}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void loadProfile()}
+              className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+            >
+              Retry
+            </Button>
+          </div>
         ) : (
           <form onSubmit={handleSave} className="space-y-6">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
@@ -201,7 +280,7 @@ export default function ProfilePage() {
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={avatarPreview || imageUrl}
-                      alt={profile?.name || "Profile"}
+                      alt={profile.name || "Profile"}
                       className="h-full w-full object-cover"
                     />
                   </>
@@ -221,15 +300,28 @@ export default function ProfilePage() {
                   disabled={saving}
                   className="hidden"
                 />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={saving}
-                  className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
-                >
-                  {pendingAvatarFile ? "Image selected" : "Upload profile image"}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={saving}
+                    className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+                  >
+                    {pendingAvatarFile ? "Image selected" : "Upload profile image"}
+                  </Button>
+                  {pendingAvatarFile ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={handleCancelAvatar}
+                      disabled={saving}
+                      className="rounded-full text-copy-65 hover:bg-glass-10 hover:text-ink"
+                    >
+                      Cancel
+                    </Button>
+                  ) : null}
+                </div>
                 <p className="text-xs text-copy-45">
                   PNG, JPG, JPEG, WEBP up to 5 MB.
                 </p>
@@ -243,28 +335,38 @@ export default function ProfilePage() {
 
             <div className="grid gap-5 lg:grid-cols-2">
               <div className="space-y-2">
-                <label className="text-sm text-copy-70">Name</label>
+                <Label htmlFor="profile-name" className="text-copy-70">
+                  Name
+                </Label>
                 <Input
+                  id="profile-name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                   className="border-edge/10 bg-inset/20 text-ink"
                 />
               </div>
               <div className="space-y-2">
-                <label className="text-sm text-copy-70">Email</label>
+                <Label htmlFor="profile-email" className="text-copy-70">
+                  Email
+                </Label>
                 <Input
-                  value={profile?.email || ""}
+                  id="profile-email"
+                  value={profile.email}
                   disabled
                   className="border-edge/10 bg-inset/20 text-copy-60"
                 />
               </div>
             </div>
 
-            {error && <p className="text-sm text-red-700 dark:text-red-300">{error}</p>}
+            {error && (
+              <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+                {error}
+              </p>
+            )}
 
             <Button
               type="submit"
-              disabled={saving}
+              disabled={saving || !profile}
               className="rounded-full border border-edge bg-primary text-primary-foreground"
             >
               {saving ? "Saving..." : "Save profile"}
@@ -274,61 +376,139 @@ export default function ProfilePage() {
       </PageCard>
 
       <PageCard className="mt-6">
-        <h2 className="text-xl font-semibold">Change password</h2>
-        <p className="mt-2 text-sm text-copy-60">
-          Use a strong password with at least 8 characters, including a letter and a number.
-        </p>
-
-        <form onSubmit={handleChangePassword} className="mt-5 space-y-4">
-          <div className="grid gap-5 lg:grid-cols-2">
-            <div className="space-y-2">
-              <label className="text-sm text-copy-70">Current password</label>
-              <Input
-                type="password"
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.target.value)}
-                className="border-edge/10 bg-inset/20 text-ink"
-              />
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-4">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-full border border-edge/10 bg-glass-5 text-ink">
+              <KeyRound className="size-4" />
             </div>
-            <div className="space-y-2">
-              <label className="text-sm text-copy-70">New password</label>
-              <Input
-                type="password"
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
-                className="border-edge/10 bg-inset/20 text-ink"
-              />
+            <div>
+              <h2 className="text-xl font-semibold">Password</h2>
+              <p className="mt-1 text-sm text-copy-60">
+                Update your account password to keep your account secure.
+              </p>
             </div>
           </div>
-
-          <div className="grid gap-5 lg:grid-cols-2">
-            <div className="space-y-2">
-              <label className="text-sm text-copy-70">Confirm new password</label>
-              <Input
-                type="password"
-                value={confirmPassword}
-                onChange={(event) => setConfirmPassword(event.target.value)}
-                className="border-edge/10 bg-inset/20 text-ink"
-              />
-            </div>
-          </div>
-
-          {passwordError && (
-            <p className="text-sm text-red-700 dark:text-red-300">{passwordError}</p>
-          )}
-          {passwordSuccess && (
-            <p className="text-sm text-emerald-700 dark:text-emerald-200">{passwordSuccess}</p>
-          )}
 
           <Button
-            type="submit"
-            disabled={passwordSaving}
-            className="rounded-full border border-edge bg-primary text-primary-foreground"
+            type="button"
+            variant="outline"
+            onClick={() => setPasswordDialogOpen(true)}
+            className="shrink-0 rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
           >
-            {passwordSaving ? "Updating..." : "Update password"}
+            Change password
           </Button>
-        </form>
+        </div>
       </PageCard>
+
+      <Dialog open={passwordDialogOpen} onOpenChange={handlePasswordDialogOpenChange}>
+        <DialogContent className="border-edge/10 bg-card dark:bg-[#0B183D] text-ink sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Change password</DialogTitle>
+            <DialogDescription className="text-copy-60">
+              Use a strong password with at least 8 characters, including a letter and a number. You will be signed out after updating.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleChangePassword} noValidate className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="current-password" className="text-copy-70">
+                Current password
+              </Label>
+              <PasswordInput
+                className="border-edge/10 bg-inset/20 text-ink"
+                id="current-password"
+                autoComplete="current-password"
+                value={currentPassword}
+                aria-invalid={Boolean(currentPasswordError)}
+                onChange={(event) => {
+                  setCurrentPassword(event.target.value);
+                  setPasswordServerError(null);
+                }}
+                hideSignal={passwordHideSignal}
+                disabled={passwordSaving}
+              />
+              {currentPasswordError && (
+                <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+                  {currentPasswordError}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="new-password" className="text-copy-70">
+                New password
+              </Label>
+              <PasswordInput
+                className="border-edge/10 bg-inset/20 text-ink"
+                id="new-password"
+                autoComplete="new-password"
+                value={newPassword}
+                aria-invalid={Boolean(newPasswordError)}
+                onChange={(event) => {
+                  setNewPassword(event.target.value);
+                  setPasswordServerError(null);
+                }}
+                hideSignal={passwordHideSignal}
+                disabled={passwordSaving}
+              />
+              {newPasswordError && (
+                <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+                  {newPasswordError}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="confirm-password" className="text-copy-70">
+                Confirm new password
+              </Label>
+              <PasswordInput
+                className="border-edge/10 bg-inset/20 text-ink"
+                id="confirm-password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                aria-invalid={Boolean(confirmPasswordError)}
+                onChange={(event) => {
+                  setConfirmPassword(event.target.value);
+                  setPasswordServerError(null);
+                }}
+                hideSignal={passwordHideSignal}
+                disabled={passwordSaving}
+              />
+              {confirmPasswordError && (
+                <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+                  {confirmPasswordError}
+                </p>
+              )}
+            </div>
+
+            {passwordServerError && (
+              <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+                {passwordServerError}
+              </p>
+            )}
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={passwordSaving}
+                onClick={() => handlePasswordDialogOpenChange(false)}
+                className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={passwordSaving}
+                className="rounded-full border border-edge bg-primary text-primary-foreground"
+              >
+                {passwordSaving ? "Updating..." : "Update password"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

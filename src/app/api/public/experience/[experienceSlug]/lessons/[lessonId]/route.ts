@@ -1,9 +1,13 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getExperienceAccessContext } from "@/lib/experience-access";
-import { getAuthorizedLessonVideoUrl } from "@/lib/lesson-video-playback";
+import { getAuthorizedLessonVideoUrl, resolveLessonVideoStorageReference } from "@/lib/lesson-video-playback";
 import { mintCampaignReturnToken } from "@/lib/public-experience-entry";
 import { getLearnerLessonState } from "@/lib/learning-awards";
 import prisma from "@/lib/prisma";
+import { attachSessionCookie, ensureViewerSession } from "@/lib/session";
+import { lessonResumeNamespace, viewerTagFor } from "@/lib/viewer-binding";
+import { resolveBindingViewer } from "@/lib/viewer-binding-request";
 
 const PRIVATE_NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store",
@@ -69,6 +73,16 @@ export async function GET(
       return NextResponse.json({ error: "Lesson not found." }, { status: 404 });
     }
 
+    // A guest needs a durable session before the page can save anything: the viewer tag the page
+    // carries is derived from it. Minting it here (and not on the first save) means the tag never
+    // changes under the page. A signed-in viewer or one with a live session mints nothing.
+    let mintedSessionId: string | null = null;
+    let viewerIdentity = await resolveBindingViewer(access.viewer);
+    if (!viewerIdentity.userId && (!viewerIdentity.sessionId || viewerIdentity.sessionLinkedUserId)) {
+      mintedSessionId = await ensureViewerSession({ request, forceNew: true });
+      viewerIdentity = { sessionId: mintedSessionId };
+    }
+
     const canAccess =
       lesson.course.access === "PUBLIC" || access.canAccessPrivate;
     const videoAssetUrl = await getAuthorizedLessonVideoUrl({
@@ -78,6 +92,14 @@ export async function GET(
       courseId: lesson.course.id,
       experienceSlug: access.experience.slug,
     });
+    const media = canAccess
+      ? lesson.videoSource === "YOUTUBE"
+        ? lesson.youtubeUrl
+        : videoAssetUrl && resolveLessonVideoStorageReference({
+            lesson, courseId: lesson.course.id, experienceSlug: access.experience.slug,
+          })
+      : null;
+    const namespace = media && lessonResumeNamespace(viewerIdentity, lesson.id);
     // The viewer's own claim state only; checkpoint questions and answers come from the checkpoint route.
     const claimStatus = access.viewer.userId
       ? (await getLearnerLessonState({ userId: access.viewer.userId, lessonId: lesson.id })).claimStatus
@@ -92,9 +114,14 @@ export async function GET(
         ? lesson.course.lessons[lessonIndex + 1]
         : null;
 
-    return NextResponse.json(
+    const response = NextResponse.json(
       {
         data: {
+          viewerTag: viewerTagFor(viewerIdentity),
+          deviceResume: namespace ? {
+            namespace,
+            media: createHash("sha256").update(JSON.stringify([lesson.videoSource, media])).digest("base64url"),
+          } : null,
           experience: {
             id: access.experience.id,
             slug: access.experience.slug,
@@ -130,6 +157,8 @@ export async function GET(
             id: lesson.course.id,
             title: lesson.course.title,
             access: lesson.course.access,
+            // The outline is course content: gated viewers get none (matches the course route).
+            lessons: canAccess ? lesson.course.lessons : [],
           },
           lesson: {
             id: lesson.id,
@@ -151,6 +180,8 @@ export async function GET(
         headers: PRIVATE_NO_STORE_HEADERS,
       },
     );
+    if (mintedSessionId) attachSessionCookie(response, mintedSessionId);
+    return response;
   } catch (error) {
     console.error(
       "[public/experience/[experienceSlug]/lessons/[lessonId]] Error:",

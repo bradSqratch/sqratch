@@ -76,7 +76,7 @@ test("getUserPointsOverview filters every query by the requested userId", () => 
 
   // Sanity check that the base ledger queries remain userId-scoped (the
   // pre-existing authorization boundary this task must not weaken).
-  assert.match(source, /prisma\.pointTransaction\.findMany\(\{\s*where:\s*\{\s*userId\s*\}/);
+  assert.match(source, /prisma\.pointTransaction\.findMany\(\{\s*where:\s*\{\s*userId\s*,/);
   assert.match(source, /prisma\.pointTransaction\.count\(\{\s*where:\s*\{\s*userId\s*\}\s*\}\)/);
 });
 

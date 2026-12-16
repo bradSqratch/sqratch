@@ -6,12 +6,15 @@ import {
 } from "@/lib/brand-auth";
 import {
   buildAttributionWhere,
-  buildCommerceOrderCursorWhere,
+  cursorWhereForSort,
+  encodeStoreOrderCursor,
+  orderByForSort,
+  parseOrderSort,
+  type OrderSort,
   buildOrderDateWhere,
   buildOrderListWhere,
   buildOrderNumberWhere,
   clampOrderListLimit,
-  decodeCommerceOrderCursor,
   encodeCommerceOrderCursor,
   MAX_ORDER_NUMBER_SEARCH_LENGTH,
   normalizeAttributionFilter,
@@ -48,7 +51,12 @@ export type BrandCommerceOrderListRow = {
   connectionId: string;
   provider: CommerceProvider;
   orderNumber: string | null;
+  /** The date to show by default: the store's own order date, else when SQRATCH received it. */
   orderDate: string;
+  /** The store's own order date; `null` when the provider reported none. */
+  storeOrderDate: string | null;
+  /** When SQRATCH received (ingested) the order. */
+  receivedAt: string;
   financialStatus: CommerceOrderFinancialStatus | null;
   fulfillmentStatus: CommerceOrderFulfillmentStatus | null;
   currencyCode: string | null;
@@ -67,6 +75,11 @@ export type BrandCommerceOrderListRow = {
 
 export type BrandCommerceOrderListDeps = {
   getContext(): Promise<BrandAdminContext | null>;
+  /**
+   * Whether the connection belongs to this brand. Optional so list-only callers and tests need no
+   * connection lookup; the GET handler always supplies it.
+   */
+  connectionBelongsToBrand?(input: { brandId: string; connectionId: string }): Promise<boolean>;
   findOrders(input: {
     brandId: string;
     provider: CommerceProvider | null;
@@ -81,6 +94,8 @@ export type BrandCommerceOrderListDeps = {
     /** PHASE B — order-date range, on the chosen basis (default `providerCreatedAt ?? createdAt`). */
     dateWhere: Prisma.CommerceOrderWhereInput;
     cursorWhere: Prisma.CommerceOrderWhereInput | null;
+    /** `store` (default) = store order date; `received` = when SQRATCH ingested it. */
+    sort: OrderSort;
     limit: number;
   }): Promise<
     Array<{
@@ -130,10 +145,19 @@ async function defaultFindOrders(
     // AND-vs-spread correctness (see `buildOrderListWhere`) is provable
     // without a database.
     where: buildOrderListWhere(input),
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    orderBy: orderByForSort(input.sort),
     take: input.limit + 1,
     select: ORDER_SELECT,
   });
+}
+
+async function defaultConnectionBelongsToBrand(input: { brandId: string; connectionId: string }) {
+  const { default: prisma } = await import("@/lib/prisma");
+  const connection = await prisma.commerceConnection.findFirst({
+    where: { id: input.connectionId, brandId: input.brandId },
+    select: { id: true },
+  });
+  return connection !== null;
 }
 
 const DEFAULT_DEPS: BrandCommerceOrderListDeps = {
@@ -152,6 +176,8 @@ export type BrandCommerceOrderListQuery = {
   /** `provider` (default) or `ingested`: which date `dateFrom`/`dateTo` compare against. */
   dateBasis: string | null;
   attributed: string | null;
+  /** `store` (default) or `received`. */
+  sort: string | null;
   cursor: string | null;
   limit: string | null;
 };
@@ -166,6 +192,7 @@ const EMPTY_QUERY: BrandCommerceOrderListQuery = {
   dateTo: null,
   dateBasis: null,
   attributed: null,
+  sort: null,
   cursor: null,
   limit: null,
 };
@@ -173,7 +200,7 @@ const EMPTY_QUERY: BrandCommerceOrderListQuery = {
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   return brandCommerceOrdersGetImpl(
-    {},
+    { connectionBelongsToBrand: defaultConnectionBelongsToBrand },
     {
       provider: params.get("provider"),
       financialStatus: params.get("financialStatus"),
@@ -184,6 +211,7 @@ export async function GET(request: NextRequest) {
       dateTo: params.get("dateTo"),
       dateBasis: params.get("dateBasis"),
       attributed: params.get("attributed"),
+      sort: params.get("sort"),
       cursor: params.get("cursor"),
       limit: params.get("limit"),
     },
@@ -215,7 +243,6 @@ export async function brandCommerceOrdersGetImpl(
     const fulfillmentStatus = normalizeOrderFulfillmentStatusFilter(query.fulfillmentStatus);
     const connectionId = normalizeConnectionIdFilter(query.connectionId);
     const attributionFilter = normalizeAttributionFilter(query.attributed);
-    const cursor = decodeCommerceOrderCursor(query.cursor);
     const limit = clampOrderListLimit(query.limit);
 
     // PHASE B — STRUCTURALLY INVALID input is rejected with a
@@ -246,6 +273,14 @@ export async function brandCommerceOrdersGetImpl(
       );
     }
 
+    const sort = parseOrderSort(query.sort);
+    if (!sort) {
+      return NextResponse.json(
+        { error: '"sort" must be store or received.', code: "INVALID_SORT" },
+        { status: 400 },
+      );
+    }
+
     const orderNumberSearch = normalizeOrderNumberSearch(query.orderNumber);
     if (!orderNumberSearch.ok) {
       return NextResponse.json(
@@ -257,6 +292,18 @@ export async function brandCommerceOrdersGetImpl(
       );
     }
 
+    // A store id that is not this brand's must never read as "no orders": say so, so the page can
+    // ask for a new choice instead of showing an empty (or widened) list.
+    if (connectionId && deps.connectionBelongsToBrand) {
+      const owned = await deps.connectionBelongsToBrand({ brandId, connectionId });
+      if (!owned) {
+        return NextResponse.json(
+          { error: "That store is not available.", code: "STORE_NOT_FOUND" },
+          { status: 404 },
+        );
+      }
+    }
+
     const rows = await deps.findOrders({
       brandId,
       provider,
@@ -266,7 +313,9 @@ export async function brandCommerceOrdersGetImpl(
       attributionWhere: buildAttributionWhere(attributionFilter),
       orderNumberWhere: buildOrderNumberWhere(orderNumberSearch.value),
       dateWhere: buildOrderDateWhere(dateRange.from, dateRange.to, dateBasis),
-      cursorWhere: cursor ? buildCommerceOrderCursorWhere(cursor) : null,
+      // A cursor made for the other sort restarts at the first page instead of skipping rows.
+      cursorWhere: cursorWhereForSort(sort, query.cursor),
+      sort,
       limit,
     });
 
@@ -279,6 +328,8 @@ export async function brandCommerceOrdersGetImpl(
       provider: row.provider,
       orderNumber: row.orderNumber,
       orderDate: resolveDisplayOrderDate(row.providerCreatedAt, row.createdAt).toISOString(),
+      storeOrderDate: row.providerCreatedAt ? row.providerCreatedAt.toISOString() : null,
+      receivedAt: row.createdAt.toISOString(),
       financialStatus: row.financialStatus,
       fulfillmentStatus: row.fulfillmentStatus,
       currencyCode: row.currencyCode,
@@ -294,12 +345,18 @@ export async function brandCommerceOrdersGetImpl(
     const last = page[page.length - 1];
     const nextCursor =
       hasNextPage && last
-        ? encodeCommerceOrderCursor({ createdAt: last.createdAt.toISOString(), id: last.id })
+        ? sort === "received"
+          ? encodeCommerceOrderCursor({ createdAt: last.createdAt.toISOString(), id: last.id })
+          : encodeStoreOrderCursor({
+              p: last.providerCreatedAt ? last.providerCreatedAt.toISOString() : null,
+              c: last.createdAt.toISOString(),
+              id: last.id,
+            })
         : null;
 
     return NextResponse.json({
       data,
-      meta: { hasNextPage, nextCursor, limit, dateBasis },
+      meta: { hasNextPage, nextCursor, limit, dateBasis, sort },
     });
   } catch (error) {
     console.error("[brand/commerce/orders][GET] Error:", error);

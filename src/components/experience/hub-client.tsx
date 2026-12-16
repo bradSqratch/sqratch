@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { resolveExperienceDisplayCampaign } from "@/lib/campaign-context";
+import { formatDuration } from "@/lib/format-duration";
 import { describePlaybackTime } from "@/lib/playback-time";
 import { cn } from "@/lib/utils";
 
@@ -125,16 +126,6 @@ function extractYouTubeId(url: string) {
   }
 }
 
-function formatPlaybackTime(totalSeconds: number) {
-  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) {
-    return "0:00";
-  }
-
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = Math.floor(totalSeconds % 60);
-  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
-}
-
 export function ExperienceHubClient({
   experienceSlug,
   initialData = null,
@@ -142,7 +133,7 @@ export function ExperienceHubClient({
   experienceSlug: string;
   initialData?: PublicExperienceData | null;
 }) {
-  const { data, loading, error } = useExperience(experienceSlug, initialData);
+  const { data, loading, error, reload } = useExperience(experienceSlug, initialData);
   const [activeTab, setActiveTab] = useState("learn");
   const trackedViewSlugRef = useRef<string | null>(null);
 
@@ -164,7 +155,7 @@ export function ExperienceHubClient({
   }
 
   if (error || !data) {
-    return <ErrorView message={error || "Experience not found."} />;
+    return <ErrorView message={error || "Experience not found."} onRetry={reload} />;
   }
 
   return (
@@ -175,17 +166,17 @@ export function ExperienceHubClient({
     >
       <div className="grid gap-4 md:grid-cols-3 xl:hidden">
         <PageCard>
-          <p className="text-sm text-copy-55">Visible courses</p>
+          <p className="text-sm text-copy-60">Visible courses</p>
           <p className="mt-2 text-4xl font-semibold">
             {data.courseSummary.visibleCourseCount}
           </p>
         </PageCard>
         <PageCard>
-          <p className="text-sm text-copy-55">Posts</p>
+          <p className="text-sm text-copy-60">Posts</p>
           <p className="mt-2 text-4xl font-semibold">{data.counts.posts}</p>
         </PageCard>
         <PageCard>
-          <p className="text-sm text-copy-55">Q&amp;A threads</p>
+          <p className="text-sm text-copy-60">Q&amp;A threads</p>
           <p className="mt-2 text-4xl font-semibold">{data.counts.questions}</p>
         </PageCard>
       </div>
@@ -251,7 +242,7 @@ export function ExperienceHubClient({
                       {course.description}
                     </p>
                   )}
-                  <p className="mt-4 text-xs uppercase tracking-[0.24em] text-copy-45">
+                  <p className="mt-4 text-xs uppercase tracking-[0.24em] text-copy-60">
                     {course.lessonCount} lessons
                   </p>
                 </div>
@@ -270,7 +261,7 @@ export function ExperienceHubClient({
               </p>
               <div className="mt-6 flex items-center justify-between rounded-3xl border border-edge/10 bg-inset/20 p-5">
                 <div>
-                  <p className="text-sm text-copy-55">Current feed size</p>
+                  <p className="text-sm text-copy-60">Current feed size</p>
                   <p className="mt-2 text-3xl font-semibold">
                     {data.counts.posts}
                   </p>
@@ -287,8 +278,7 @@ export function ExperienceHubClient({
             <GatePanel
               experience={data}
               returnTo={`/x/${data.slug}/posts`}
-              title="Posts Are Locked"
-              description="Log in and unlock the linked campaign to join the creator feed and comment on posts."
+              surface="posts"
             />
           )}
         </TabsContent>
@@ -303,7 +293,7 @@ export function ExperienceHubClient({
               </p>
               <div className="mt-6 flex items-center justify-between rounded-3xl border border-edge/10 bg-inset/20 p-5">
                 <div>
-                  <p className="text-sm text-copy-55">Questions so far</p>
+                  <p className="text-sm text-copy-60">Questions so far</p>
                   <p className="mt-2 text-3xl font-semibold">
                     {data.counts.questions}
                   </p>
@@ -320,8 +310,7 @@ export function ExperienceHubClient({
             <GatePanel
               experience={data}
               returnTo={`/x/${data.slug}/qa`}
-              title="Q&A Is Locked"
-              description="Log in and unlock the linked campaign to ask questions and follow creator answers."
+              surface="qa"
             />
           )}
         </TabsContent>
@@ -900,8 +889,8 @@ function ExperienceWhyHero({
               <div className="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+6.25rem)] z-30 px-5 sm:bottom-14 sm:px-8 lg:bottom-10 lg:px-10">
                 <div className="pointer-events-auto space-y-2 pb-6">
                   <div className="flex items-center justify-between text-sm font-medium text-copy-72">
-                    <span>{formatPlaybackTime(currentTime)}</span>
-                    <span>{formatPlaybackTime(duration)}</span>
+                    <span className="tabular-nums">{formatDuration(currentTime)}</span>
+                    <span className="tabular-nums">{formatDuration(duration)}</span>
                   </div>
 
                   <div className="relative">

@@ -139,9 +139,10 @@ describe("Brand product link renderings use the safe helper", () => {
     assert.match(source, /href=\{links\.previewUrl\}[\s\S]{0,800}Open in Commerce7/);
   });
 
-  test("the legacy Brand Shopify page guards its Open product link the same way", () => {
+  test("the legacy Brand Shopify page renders no product links at all; products live on the Products page", () => {
     const source = read("src/app/(withSidebar)/dashboard/brand/shopify/BrandShopifyClient.tsx");
     assert.doesNotMatch(source, /href=\{product\.productUrl\}/);
-    assert.match(source, /safeExternalProductUrl\(product\.productUrl\)/);
+    assert.doesNotMatch(source, /Open product/);
+    assert.match(source, /href="\/dashboard\/brand\/products"/);
   });
 });

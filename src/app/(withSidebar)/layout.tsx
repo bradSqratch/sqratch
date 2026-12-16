@@ -93,7 +93,7 @@ export default async function DashboardLayout({
             <Suspense
               fallback={<div className="p-6 text-copy-70">Loading...</div>}
             >
-              <TransferPendingNotice className="mx-8 mt-6" />
+              <TransferPendingNotice className="mx-3 mt-6 sm:mx-6" />
               <div>{children}</div>
               <Toaster richColors />
             </Suspense>

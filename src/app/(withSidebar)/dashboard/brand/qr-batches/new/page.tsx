@@ -56,7 +56,7 @@ export default function BrandNewQRBatchPage() {
     setError(null);
 
     try {
-      await brandFetch<{
+      const created = await brandFetch<{
         batch: {
           id: string;
           name: string;
@@ -74,7 +74,15 @@ export default function BrandNewQRBatchPage() {
         }),
       });
 
-      router.push("/dashboard/brand/qr-batches");
+      // Land on the new batch with Export first, scoped to its campaign.
+      const campaign = campaigns.find((option) => option.id === campaignId);
+      const params = new URLSearchParams({ campaignId, campaignName: campaign?.name ?? "" });
+      if (created?.batch?.id) {
+        params.set("batchId", created.batch.id);
+        params.set("batchName", created.batch.name ?? batchName);
+        params.set("created", "1");
+      }
+      router.push(`/dashboard/brand/qr-batches?${params.toString()}`);
     } catch (submitError) {
       setError(getErrorMessage(submitError, "Failed to generate QR batch."));
     } finally {

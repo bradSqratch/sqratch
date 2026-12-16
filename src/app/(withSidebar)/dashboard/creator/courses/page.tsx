@@ -1,6 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { creatorExperienceKey, selectCreatorExperience } from "@/lib/creator-experience-selection";
 import { useEffect, useState } from "react";
 import { CreatorPageShell } from "@/components/creator/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
@@ -21,12 +24,20 @@ type ExperienceListItem = {
 };
 
 export default function CreatorCoursesIndexPage() {
+  const router = useRouter();
+  const { data: session, status: sessionStatus } = useSession();
+  const userId = session?.user?.id;
+  const [pickerReady, setPickerReady] = useState(false);
+  const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
   const [experiences, setExperiences] = useState<ExperienceListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     async function load() {
+      if (!userId) return;
+      setPickerReady(false);
       setLoading(true);
       setError(null);
 
@@ -34,16 +45,32 @@ export default function CreatorCoursesIndexPage() {
         const data = await fetchJson<ExperienceListItem[]>(
           "/api/creator/experiences",
         );
-        setExperiences(data);
+        if (!cancelled) { setExperiences(data); setLoadedUserId(userId); }
       } catch (loadError) {
-        setError(getErrorMessage(loadError, "Failed to load creator courses."));
+        if (!cancelled) setError(getErrorMessage(loadError, "Failed to load creator courses."));
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
     void load();
-  }, []);
+    return () => { cancelled = true; };
+  }, [userId]);
+
+  useEffect(() => {
+    if (loading || sessionStatus === "loading" || loadedUserId !== userId) return;
+    const showPicker = new URLSearchParams(window.location.search).get("choose") === "1";
+    let remembered: string | null = null;
+    try { if (userId) remembered = localStorage.getItem(creatorExperienceKey(userId)); } catch {}
+    const selected = selectCreatorExperience(experiences.map((item) => item.id), remembered, showPicker);
+    if (selected) {
+      router.replace(`/dashboard/creator/experiences/${selected}/courses`);
+      return;
+    }
+    setPickerReady(true);
+  }, [experiences, loadedUserId, loading, router, sessionStatus, userId]);
+
+  if ((!pickerReady || loadedUserId !== userId) && !error) return <p className="p-6" role="status">Loading experiences…</p>;
 
   return (
     <CreatorPageShell
@@ -63,6 +90,9 @@ export default function CreatorCoursesIndexPage() {
           <p className="text-sm text-copy-65">
             You need to create an experience first before adding courses.
           </p>
+          <Button asChild className="mt-4 rounded-full">
+            <Link href="/dashboard/creator/experiences/new">Create an experience</Link>
+          </Button>
         </PageCard>
       ) : (
         <div className="grid gap-5 xl:grid-cols-2">
@@ -101,6 +131,11 @@ export default function CreatorCoursesIndexPage() {
                 >
                   <Link
                     href={`/dashboard/creator/experiences/${experience.id}/courses`}
+                    onClick={() => {
+                      try {
+                        if (userId) localStorage.setItem(creatorExperienceKey(userId), experience.id);
+                      } catch {}
+                    }}
                   >
                     Manage courses
                   </Link>

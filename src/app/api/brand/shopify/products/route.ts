@@ -50,7 +50,7 @@ type ProductsFetchOutcome =
       hasNextPage: boolean;
       limit: number;
     }
-  | { ok: false; error: string; status: number };
+  | { ok: false; error: string; status: number; code?: string };
 
 export type BrandShopifyProductsDeps = {
   /** Resolves the acting brand-admin context. Defaults to `getBrandManagementContext`. */
@@ -138,6 +138,10 @@ async function runAdapterSync(
         ok: false,
         error: error.message,
         status: error.httpStatus ?? 500,
+        // Lets the page say "try again" instead of "reconnect" for a transient failure.
+        ...(error.providerCode === "TEMPORARILY_UNAVAILABLE"
+          ? { code: "TEMPORARILY_UNAVAILABLE" }
+          : {}),
       };
     }
     if (error instanceof CommerceConnectionNotFoundError) {
@@ -203,7 +207,7 @@ export async function productsGetImpl(
 
     if (!outcome.ok) {
       return NextResponse.json(
-        { error: outcome.error },
+        { error: outcome.error, ...(outcome.code ? { code: outcome.code } : {}) },
         { status: outcome.status },
       );
     }

@@ -8,6 +8,8 @@ import { FunnelStageCounts } from "@/components/analytics/funnel-stage-counts";
 import { CreatorPageShell } from "@/components/creator/page-shell";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
 import { PageCard } from "@/components/experience/experience-shell";
+import { Button } from "@/components/ui/button";
+import { ANALYTICS_PRESETS, activePreset, presetRange } from "@/lib/commerce/brand-analytics-filters";
 import { useLatestRequest } from "@/hooks/use-latest-request";
 import {
   currenciesInTrend,
@@ -53,6 +55,7 @@ type AnalyticsResponse = {
     views: number;
     lessonStarts: number;
     lessonCompletions: number;
+    videoFinishes?: number;
     questions: number;
     lessonsCompletedInPeriod: number;
     lessonsCurrentlyComplete: number;
@@ -65,6 +68,7 @@ type AnalyticsResponse = {
     views: number;
     lessonStarts: number;
     lessonCompletions: number;
+    videoFinishes?: number;
     questions: number;
   }>;
 };
@@ -121,6 +125,10 @@ export default function CreatorAnalyticsPage() {
   const filters = useMemo(() => ({ experienceId, dateFrom, dateTo }), [experienceId, dateFrom, dateTo]);
   const setFilters = (update: (current: typeof filters) => typeof filters) => setUrlFilters(update(filters));
   const [data, setData] = useState<AnalyticsResponse | null>(null);
+  // Disclosure state lives here, not in the sections: a refresh, an error and Retry can unmount a
+  // section, and a reader's open/closed choices must survive that.
+  const [experienceTableOpen, setExperienceTableOpen] = useState(false);
+  const [clickDetailsOpen, setClickDetailsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Selector options are kept apart from any one response: they list every
   // owned experience, survive a failed reload, and are never narrowed by the
@@ -279,58 +287,86 @@ export default function CreatorAnalyticsPage() {
       description="Track experience views, lesson starts and completions, and Q&A volume across your owned experiences."
     >
       <PageCard>
-        <div className="grid gap-4 lg:grid-cols-3">
-          <label className="grid gap-1.5 text-xs text-copy-60">
-            Experience
-          <select
-            aria-label="Experience"
-            value={filters.experienceId}
-            onChange={(event) =>
-              setFilters((current) => ({
-                ...current,
-                experienceId: event.target.value,
-              }))
-            }
-            className="flex h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-          >
-            <option value="">All experiences</option>
-            {experienceOptions.map((experience) => (
-              <option key={experience.id} value={experience.id}>
-                {experience.title}
-              </option>
-            ))}
-          </select>
-          </label>
-
-          <label className="grid gap-1.5 text-xs text-copy-60">
-            From
-          <input
-            type="date"
-            value={filters.dateFrom}
-            onChange={(event) =>
-              setFilters((current) => ({
-                ...current,
-                dateFrom: event.target.value,
-              }))
-            }
-            className="flex h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-          />
-          </label>
-
-          <label className="grid gap-1.5 text-xs text-copy-60">
-            To
-          <input
-            type="date"
-            value={filters.dateTo}
-            onChange={(event) =>
-              setFilters((current) => ({
-                ...current,
-                dateTo: event.target.value,
-              }))
-            }
-            className="flex h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-          />
-          </label>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-start">
+            <label htmlFor="creator-analytics-experience" className="block space-y-1.5">
+              <span className="flex h-4 items-center text-xs font-medium text-copy-70">Experience</span>
+              <select
+                id="creator-analytics-experience"
+                value={filters.experienceId}
+                onChange={(event) =>
+                  setFilters((current) => ({
+                    ...current,
+                    experienceId: event.target.value,
+                  }))
+                }
+                className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:w-[220px]"
+              >
+                <option value="">All experiences</option>
+                {experienceOptions.map((experience) => (
+                  <option key={experience.id} value={experience.id}>
+                    {experience.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="space-y-1.5">
+              <span className="flex h-4 items-center text-xs font-medium text-copy-70">Period</span>
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Period">
+                {ANALYTICS_PRESETS.map((days) => {
+                  const selected = activePreset(filters.dateFrom, filters.dateTo, new Date()) === days;
+                  return (
+                    <Button
+                      key={days}
+                      type="button"
+                      variant={selected ? "default" : "outline"}
+                      aria-pressed={selected}
+                      onClick={() => setFilters((current) => ({ ...current, ...presetRange(days, new Date()) }))}
+                      className={
+                        selected
+                          ? "h-9 rounded-full px-4"
+                          : "h-9 rounded-full border-edge/15 bg-inset/20 px-4 text-ink hover:bg-glass-10"
+                      }
+                    >
+                      Last {days} days
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:items-start lg:gap-3">
+            <label htmlFor="creator-analytics-from" className="block space-y-1.5">
+              <span className="flex h-4 items-center text-xs font-medium text-copy-70">From</span>
+              <input
+                id="creator-analytics-from"
+                type="date"
+                value={filters.dateFrom}
+                onChange={(event) =>
+                  setFilters((current) => ({
+                    ...current,
+                    dateFrom: event.target.value,
+                  }))
+                }
+                className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:w-[164px]"
+              />
+            </label>
+            <label htmlFor="creator-analytics-to" className="block space-y-1.5">
+              <span className="flex h-4 items-center text-xs font-medium text-copy-70">To</span>
+              <input
+                id="creator-analytics-to"
+                type="date"
+                value={filters.dateTo}
+                onChange={(event) =>
+                  setFilters((current) => ({
+                    ...current,
+                    dateTo: event.target.value,
+                  }))
+                }
+                className="block h-9 w-full rounded-lg border border-edge/15 bg-inset/20 px-3 text-sm font-normal text-ink outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:w-[164px]"
+              />
+            </label>
+          </div>
         </div>
       </PageCard>
 
@@ -338,7 +374,7 @@ export default function CreatorAnalyticsPage() {
         {parseReportMeta(data?.meta)
           ? describeReportScope(parseReportMeta(data?.meta)!)
           : "Experience metrics use UTC calendar days."}{" "}
-        With no dates chosen, the last 30 days are shown.
+        With no dates chosen, the last 30 days are shown. Your own activity is excluded.
       </p>
 
       {error ? (
@@ -360,43 +396,35 @@ export default function CreatorAnalyticsPage() {
         </PageCard>
       ) : (
         <>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-            <MetricCard label="Views" value={data.totals.views} />
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <MetricCard label="View events" value={data.totals.views} description="Page views, not unique visitors." />
             <MetricCard label="Lesson starts" value={data.totals.lessonStarts} />
-            <MetricCard
-              label="Lesson completions"
-              value={data.totals.lessonCompletions}
-            />
+            <MetricCard label="Earned lesson completions" value={data.totals.lessonsCompletedInPeriod}
+              description="First credited completions in the selected period." />
+            <MetricCard label="Video finishes" value={data.totals.videoFinishes ?? "—"}
+              description="Player-reported finishes, including videos with unanswered checkpoints." />
             <MetricCard label="Questions" value={data.totals.questions} />
-            <MetricCard
-              label="Lessons first completed in period"
-              value={data.totals.lessonsCompletedInPeriod}
-              description="Counted from the time a lesson was first completed, which later progress saves never change. Your own activity is excluded."
-            />
+            <MetricCard label="Lessons currently complete" value={data.totals.lessonsCurrentlyComplete}
+              description="Complete now, regardless of date." />
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
-            <MetricCard
-              label="Lessons currently complete"
-              value={data.totals.lessonsCurrentlyComplete}
-              description="Complete right now, whenever they were completed. Not limited to the period."
-            />
-            <MetricCard
-              label="Completed, date not recorded"
-              value={data.totals.completionDateNotRecorded}
-              description="Completed before first-completion times were recorded. They count as currently complete but cannot be placed in a period."
-            />
-          </div>
+          {data.totals.completionDateNotRecorded > 0 && (
+            <p className="text-sm text-copy-65">
+              {data.totals.completionDateNotRecorded} completed {data.totals.completionDateNotRecorded === 1 ? "lesson has" : "lessons have"} no recorded completion date and are excluded from dated totals.
+            </p>
+          )}
 
           <PageCard>
-            <h2 className="text-xl font-semibold">By experience</h2>
+            <details open={experienceTableOpen} onToggle={(event) => setExperienceTableOpen(event.currentTarget.open)}>
+            <summary className="cursor-pointer rounded-lg text-xl font-semibold focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">By experience</summary>
             <div className="mt-5 overflow-x-auto">
               <table className="w-full min-w-[720px] text-left text-sm">
                 <thead className="text-copy-55">
                   <tr>
                     <th className="pb-3">Experience</th>
-                    <th className="pb-3">Views</th>
+                    <th className="pb-3">View events</th>
                     <th className="pb-3">Starts</th>
-                    <th className="pb-3">Completions</th>
+                    <th className="pb-3">Earned completions</th>
+                    <th className="pb-3">Video finishes</th>
                     <th className="pb-3">Questions</th>
                   </tr>
                 </thead>
@@ -412,12 +440,14 @@ export default function CreatorAnalyticsPage() {
                       <td className="py-3">{row.views}</td>
                       <td className="py-3">{row.lessonStarts}</td>
                       <td className="py-3">{row.lessonCompletions}</td>
+                      <td className="py-3">{row.videoFinishes ?? "—"}</td>
                       <td className="py-3">{row.questions}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            </details>
           </PageCard>
         </>
       )}
@@ -432,6 +462,8 @@ export default function CreatorAnalyticsPage() {
         error={commerceError}
         isLoading={commerceLoading}
         onRetry={() => void loadCommerce()}
+        detailsOpen={clickDetailsOpen}
+        onDetailsOpenChange={setClickDetailsOpen}
       />
 
       <ConversionAnalyticsSection
@@ -458,11 +490,15 @@ function CommerceClickSection({
   error,
   isLoading,
   onRetry,
+  detailsOpen,
+  onDetailsOpenChange,
 }: {
   data: CommerceAnalyticsResponse | null;
   error: string | null;
   isLoading: boolean;
   onRetry: () => void;
+  detailsOpen: boolean;
+  onDetailsOpenChange: (open: boolean) => void;
 }) {
   if (error) {
     return (
@@ -505,6 +541,8 @@ function CommerceClickSection({
     (peak, point) => Math.max(peak, point.clicks),
     0,
   );
+  const peakPoint = data.timeSeries.find((point) => point.clicks === peakClicks);
+  const chartedTotal = data.timeSeries.reduce((sum, point) => sum + point.clicks, 0);
 
   return (
     <>
@@ -556,25 +594,40 @@ function CommerceClickSection({
             No product clicks recorded in this range.
           </p>
         ) : (
-          <div className="mt-5 flex h-32 items-end gap-1 overflow-x-auto">
-            {data.timeSeries.map((point) => (
-              <div
-                key={point.date}
-                title={`${point.date}: ${point.clicks} clicks`}
-                className="flex min-w-[6px] flex-1 flex-col justify-end"
-              >
+          <>
+            <div className="mt-5 flex h-32 items-end gap-1 overflow-x-auto">
+              {data.timeSeries.map((point) => (
                 <div
-                  className="rounded-t bg-glass-45"
-                  style={{
-                    height: `${Math.round((point.clicks / peakClicks) * 100)}%`,
-                  }}
-                />
-              </div>
-            ))}
-          </div>
+                  key={point.date}
+                  tabIndex={0}
+                  role="img"
+                  aria-label={`${point.date}: ${point.clicks} ${point.clicks === 1 ? "click" : "clicks"}`}
+                  title={`${point.date}: ${point.clicks} clicks`}
+                  className="flex h-full min-w-[6px] flex-1 flex-col justify-end rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <div
+                    className="rounded-t bg-glass-45"
+                    style={{
+                      height: `${Math.round((point.clicks / peakClicks) * 100)}%`,
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-xs tabular-nums text-copy-70">
+              Peak: {peakClicks} {peakClicks === 1 ? "click" : "clicks"} on {peakPoint?.date}. Charted total:{" "}
+              {chartedTotal} {chartedTotal === 1 ? "click" : "clicks"} across {data.timeSeries.length}{" "}
+              {data.timeSeries.length === 1 ? "day" : "days"}.
+            </p>
+          </>
         )}
       </PageCard>
 
+      <details open={detailsOpen} onToggle={(event) => onDetailsOpenChange(event.currentTarget.open)} className="rounded-2xl border border-edge/10 p-4">
+        <summary className="cursor-pointer rounded-lg font-semibold focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+          Click breakdowns and top content
+        </summary>
+        <div className="mt-4 space-y-4">
       <div className="grid gap-4 lg:grid-cols-2">
         <PageCard>
           <h2 className="text-xl font-semibold">Clicks by surface</h2>
@@ -637,6 +690,9 @@ function CommerceClickSection({
           }))}
         />
       )}
+
+        </div>
+      </details>
 
       <PageCard>
         <p className="text-xs text-copy-45">{data.note}</p>
@@ -1147,7 +1203,7 @@ function MetricCard({
   description,
 }: {
   label: string;
-  value: number;
+  value: number | string;
   /** One line stating exactly what is counted, shown under the number. */
   description?: string;
   /**

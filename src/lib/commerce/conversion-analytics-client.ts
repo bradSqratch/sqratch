@@ -24,6 +24,7 @@
  */
 
 import type { OrderDateBasis } from "@/lib/commerce/order-date-basis";
+import { ORDER_ATTRIBUTION_SUPPORTED } from "@/lib/commerce/order-attribution";
 import { parseReportMeta, type ReportMeta } from "@/lib/report-meta";
 import { formatMoneyDisplay, getCurrencyExponent } from "./money";
 
@@ -262,6 +263,8 @@ export type BrandConversionAnalytics = ConversionCounts & NormalizedMoney & {
   /** What this report covers. `null` from a server that predates it, or when malformed. */
   meta?: ReportMeta | null;
   attributedOrdersByProvider: ProviderBreakdownRow[];
+  /** Every order in the period by provider, attributed or not. `[]` from a server that predates it. */
+  storeOrdersByProvider?: ProviderBreakdownRow[];
   /**
    * Already brand-owned-only by construction (the route drops a foreign
    * entry campaign before aggregation — see the route's `ownedCampaignId`).
@@ -298,7 +301,76 @@ export function parseBrandConversionAnalytics(data: unknown): BrandConversionAna
   if (!namedFields.every((field) => isNamedBreakdownArray(record[field]))) return null;
   const dailyTrend = parseConversionDailyTrend(record.dailyTrend);
   if (dailyTrend === null) return null;
-  return { ...(data as BrandConversionAnalytics), ...money, ...normalizeBasis(record), dailyTrend };
+  // Lenient: an older server omits it, and a malformed value reads as "unknown", never a failure.
+  const storeOrdersByProvider = isProviderBreakdownArray(record.storeOrdersByProvider)
+    ? record.storeOrdersByProvider
+    : [];
+  return { ...(data as BrandConversionAnalytics), ...money, ...normalizeBasis(record), storeOrdersByProvider, dailyTrend };
+}
+
+// One definition for every surface; re-exported under its existing name.
+export { ORDER_ATTRIBUTION_SUPPORTED } from "@/lib/commerce/order-attribution";
+
+const ATTRIBUTION_PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  SHOPIFY: "Shopify",
+  COMMERCE7: "Commerce7",
+};
+
+export type AttributedOrdersView = {
+  /** The headline figure: a number, or text when a number would be a false zero. */
+  value: string;
+  /** One sentence of context, or null when the number speaks for itself. */
+  note: string | null;
+};
+
+/**
+ * True when every order in the period came from a provider whose orders cannot be attributed
+ * (today: Commerce7). The attribution-based figures are then "not available", not zero.
+ */
+export function isAttributionUnavailable(input: {
+  totalIngestedOrders: number;
+  storeOrdersByProvider?: readonly ProviderBreakdownRow[];
+}): boolean {
+  if (input.totalIngestedOrders <= 0) return false;
+  const unsupportedOrders = (input.storeOrdersByProvider ?? [])
+    .filter((row) => row.orders > 0 && ORDER_ATTRIBUTION_SUPPORTED[row.id] === false)
+    .reduce((sum, row) => sum + row.orders, 0);
+  return unsupportedOrders >= input.totalIngestedOrders;
+}
+
+/**
+ * What to show for "Attributed orders". A bare 0 is only honest when orders could have been
+ * attributed; for a provider that cannot be, it says so instead.
+ */
+export function describeAttributedOrders(input: {
+  attributedOrders: number;
+  totalIngestedOrders: number;
+  storeOrdersByProvider?: readonly ProviderBreakdownRow[];
+}): AttributedOrdersView {
+  const { attributedOrders, totalIngestedOrders } = input;
+  if (totalIngestedOrders === 0) {
+    return { value: "0", note: "No store orders in this period" };
+  }
+  const unsupported = (input.storeOrdersByProvider ?? []).filter(
+    (row) => row.orders > 0 && ORDER_ATTRIBUTION_SUPPORTED[row.id] === false,
+  );
+  const unsupportedOrders = unsupported.reduce((sum, row) => sum + row.orders, 0);
+  const names = unsupported.map((row) => ATTRIBUTION_PROVIDER_LABELS[row.id] ?? row.id).join(" and ");
+  const orderWord = (count: number) => `${count} store order${count === 1 ? "" : "s"}`;
+
+  if (unsupported.length > 0 && unsupportedOrders >= totalIngestedOrders) {
+    return { value: "Not available", note: `Not available for ${names} yet · ${orderWord(totalIngestedOrders)}` };
+  }
+  if (unsupported.length > 0) {
+    return {
+      value: String(attributedOrders),
+      note: `${names} orders can't be attributed yet · ${orderWord(totalIngestedOrders)} in total`,
+    };
+  }
+  if (attributedOrders === 0) {
+    return { value: "0", note: `No attributed orders · ${orderWord(totalIngestedOrders)}` };
+  }
+  return { value: String(attributedOrders), note: `of ${orderWord(totalIngestedOrders)}` };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, Gift, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { fetchJson, getErrorMessage } from "@/components/experience/client-utils";
@@ -131,10 +131,14 @@ async function fetchRedemptionPage(cursor: string | null) {
 }
 
 export function ShopifyRewardsClient({
-  currentPoints,
+  onResolved,
+  hideEmptyState = false,
 }: {
-  currentPoints: number;
-}) {
+  /** Called whenever a load settles: how many offers loaded and whether the load failed. */
+  onResolved?: (count: number, hadError: boolean) => void;
+  /** The parent owns the combined "no rewards" message, so this card skips its own. */
+  hideEmptyState?: boolean;
+} = {}) {
   const router = useRouter();
   const [offers, setOffers] = useState<ShopifyRewardOffer[]>([]);
   const [redemptions, setRedemptions] = useState<ShopifyRewardRedemption[]>([]);
@@ -146,19 +150,20 @@ export function ShopifyRewardsClient({
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [issuedCodeByOffer, setIssuedCodeByOffer] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const onResolvedRef = useRef(onResolved);
+  onResolvedRef.current = onResolved;
   // Stores the idempotency key for in-flight or uncertain redemptions, keyed
   // by offerId. The same key is reused when retrying after a transport error.
   // Cleared on confirmed success or confirmed terminal failure so that a new
   // intentional redemption of the same offer gets a fresh key.
   const pendingKeyByOffer = useRef<Record<string, string>>({});
 
-  const pointsBalance = useMemo(() => {
-    return offers[0]?.userPointsBalance ?? currentPoints;
-  }, [currentPoints, offers]);
-
   async function loadRewards() {
     setLoading(true);
     setError(null);
+    setLoadFailed(false);
 
     try {
       const [offerData, page] = await Promise.all([
@@ -170,6 +175,7 @@ export function ShopifyRewardsClient({
       setRedemptionCursor(page.nextCursor);
     } catch (loadError) {
       setError(getErrorMessage(loadError, "Failed to load Shopify rewards."));
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -178,6 +184,11 @@ export function ShopifyRewardsClient({
   useEffect(() => {
     void loadRewards();
   }, []);
+
+  useEffect(() => {
+    if (loading) return;
+    onResolvedRef.current?.(offers.length, loadFailed);
+  }, [loading, offers.length, loadFailed]);
 
   async function loadMoreRedemptions() {
     if (!redemptionCursor || loadingMore) return;
@@ -195,9 +206,15 @@ export function ShopifyRewardsClient({
   }
 
   async function copyCode(code: string) {
-    await navigator.clipboard.writeText(code);
-    setCopiedCode(code);
-    window.setTimeout(() => setCopiedCode(null), 1800);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopyFailed(false);
+      setCopiedCode(code);
+      window.setTimeout(() => setCopiedCode(null), 1800);
+    } catch {
+      setCopiedCode(null);
+      setCopyFailed(true);
+    }
   }
 
   async function redeemOffer(offer: ShopifyRewardOffer) {
@@ -270,43 +287,52 @@ export function ShopifyRewardsClient({
   }
 
   return (
-    <div className="space-y-8">
-      <Card className="rounded-3xl border border-edge/10 bg-glass-5 backdrop-blur-xl shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.35)]">
+    <div className="space-y-6">
+      <Card className="rounded-2xl border border-edge/15 bg-glass-6 py-0 backdrop-blur-xl shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.35)]">
         <CardContent className="p-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div>
-              <p className="text-sm uppercase tracking-[0.22em] text-copy-45">
-                Shopify Rewards
-              </p>
-              <h2 className="mt-2 text-2xl font-semibold">
-                Available Shopify Rewards
-              </h2>
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-copy-55">
+              <h2 className="text-xl font-semibold">Shopify store rewards</h2>
+              <p className="mt-1.5 max-w-2xl text-sm leading-6 text-copy-55">
                 Redeem SQRATCH points for single-use Shopify discount codes.
                 Copy and paste this code at Shopify checkout.
               </p>
             </div>
-            <div className="rounded-2xl border border-amber-300/20 bg-amber-300/10 px-4 py-3">
-              <p className="text-xs uppercase tracking-[0.2em] text-amber-700 dark:text-amber-100/65">
-                Current points
-              </p>
-              <p className="text-2xl font-semibold text-amber-700 dark:text-amber-100">
-                {pointsBalance}
-              </p>
-            </div>
           </div>
 
-          {error ? <p className="mt-4 text-sm text-red-700 dark:text-red-300">{error}</p> : null}
+          {error ? (
+            <div role="alert" className="mt-4 flex flex-wrap items-center gap-3">
+              <p className="min-w-0 break-words text-sm text-red-700 dark:text-red-300">{error}</p>
+              {loadFailed ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={loading}
+                  onClick={() => void loadRewards()}
+                  className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+                >
+                  {loading ? "Retrying..." : "Retry"}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {copyFailed ? (
+            <p role="alert" className="mt-4 break-words text-sm text-red-700 dark:text-red-300">
+              Couldn&apos;t copy. Select the code and copy it manually.
+            </p>
+          ) : null}
 
-          <div className="mt-6 grid gap-4 lg:grid-cols-2">
+          <div className="mt-5 grid gap-4 lg:grid-cols-2">
             {loading ? (
-              <div className="rounded-2xl border border-edge/10 bg-inset/20 p-5 text-sm text-copy-55">
+              <div className="rounded-2xl border border-edge/10 bg-inset/20 p-5 text-sm text-copy-55 lg:col-span-2">
                 Loading Shopify rewards...
               </div>
             ) : offers.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-edge/10 bg-inset/20 p-5 text-sm text-copy-55">
-                No Shopify rewards are available right now.
-              </div>
+              loadFailed || hideEmptyState ? null : (
+                <div className="rounded-2xl border border-dashed border-edge/10 bg-inset/20 p-5 text-sm text-copy-65 lg:col-span-2">
+                  No Shopify rewards are available right now.
+                </div>
+              )
             ) : (
               offers.map((offer) => {
                 const issuedCode = issuedCodeByOffer[offer.id];
@@ -441,14 +467,14 @@ export function ShopifyRewardsClient({
         </CardContent>
       </Card>
 
-      <Card className="rounded-3xl border border-edge/10 bg-glass-5 backdrop-blur-xl shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.35)]">
+      <Card className="rounded-2xl border border-edge/15 bg-glass-6 py-0 backdrop-blur-xl shadow-[0_8px_28px_rgba(72,57,34,0.06)] dark:shadow-[0_24px_70px_rgba(0,0,0,0.35)]">
         <CardContent className="p-6">
           <h2 className="text-xl font-semibold">Shopify Reward Redemptions</h2>
           <p className="mt-1 text-sm text-copy-55">
             Your claimed discount codes and their current Shopify usage status.
           </p>
 
-          <div className="mt-6 space-y-3">
+          <div className="mt-5 space-y-3">
             {loading ? (
               <div className="rounded-2xl border border-edge/10 bg-inset/20 p-5 text-sm text-copy-55">
                 Loading redemptions...

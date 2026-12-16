@@ -225,12 +225,19 @@ function VerifyEmailPageInner() {
 
             <CardContent className="space-y-5 px-6 pb-6 sm:px-8">
               {!isVerified && (
-                <>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void verifyOtp();
+                  }}
+                  className="space-y-5"
+                >
                   <div>
-                    <label className="pl-1 text-copy-70 text-sm">
+                    <label htmlFor="verification-code" className="pl-1 text-copy-70 text-sm">
                       Verification Code
                     </label>
                     <Input
+                      id="verification-code"
                       value={code}
                       onChange={(e) => {
                         setCode(e.target.value.replace(/\D/g, "").slice(0, 6));
@@ -244,26 +251,27 @@ function VerifyEmailPageInner() {
                       className="
                         mt-2 h-14 rounded-2xl
                         border-edge/10 bg-inset/30
-                        text-ink placeholder:text-copy-35
+                        text-ink placeholder:text-copy-65
                         text-center text-2xl tracking-[0.4em]
                         caret-white
-                        focus-visible:ring-0 focus-visible:border-edge/25
+                        focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-edge/25
                       "
                     />
                   </div>
 
                   <div className="flex flex-col gap-3">
                     <Button
-                      onClick={verifyOtp}
+                      type="submit"
                       disabled={loading || code.trim().length !== 6}
                       className="
                         w-full rounded-full py-6
                         border border-edge bg-primary text-primary-foreground
                         hover:scale-[1.01] active:scale-[0.99]
                         transition
+                        focus-visible:ring-2 focus-visible:ring-ring
                       "
                     >
-                      {loading ? "Verifying..." : "Verify"}
+                      {loading && loadingAction === "verify" ? "Verifying…" : "Verify"}
                     </Button>
 
                     <Button
@@ -275,18 +283,19 @@ function VerifyEmailPageInner() {
                         w-full rounded-full py-6
                         border border-edge/15 bg-glass-5 text-ink
                         hover:bg-glass-10
+                        focus-visible:ring-2 focus-visible:ring-ring
                       "
                     >
                       {cooldown > 0 ? `Resend in ${cooldown}s` : "Resend Code"}
                     </Button>
                   </div>
-                </>
+                </form>
               )}
             </CardContent>
           </Card>
         </main>
 
-        <div className="pb-6 text-center text-copy-55">
+        <div className="pb-6 text-center text-copy-65">
           © {new Date().getFullYear()} SQRATCH. All rights reserved.
         </div>
       </div>

@@ -131,6 +131,9 @@ export function CreatorExperienceForm({
     null,
   );
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
+  // Bumped to remount uncontrolled file inputs after a pending file is removed.
+  const [coverFileKey, setCoverFileKey] = useState(0);
+  const [whyVideoFileKey, setWhyVideoFileKey] = useState(0);
 
   useEffect(() => {
     if (mode !== "edit" || !experienceId) {
@@ -359,6 +362,21 @@ export function CreatorExperienceForm({
     event.target.value = "";
   }
 
+  function removePendingCover() {
+    if (coverPreview) {
+      URL.revokeObjectURL(coverPreview);
+    }
+    setCoverPreview(null);
+    setPendingCoverFile(null);
+    setCoverFailure(null);
+    setCoverFileKey((key) => key + 1);
+  }
+
+  function removePendingWhyVideo() {
+    setPendingWhyVideoFile(null);
+    setWhyVideoFileKey((key) => key + 1);
+  }
+
   return (
     <CreatorPageShell
       title={mode === "create" ? "Create Experience" : "Edit Experience"}
@@ -378,10 +396,11 @@ export function CreatorExperienceForm({
           <p className="text-sm text-copy-65">Loading experience...</p>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="grid gap-5 lg:grid-cols-2">
+            <div className="grid gap-5 lg:grid-cols-3">
               <div className="space-y-2">
-                <label className="text-sm text-copy-70">Title</label>
+                <label htmlFor="experience-title" className="text-sm text-copy-70">Title</label>
                 <Input
+                  id="experience-title"
                   value={form.title}
                   onChange={(event) => {
                     const title = event.target.value;
@@ -397,8 +416,9 @@ export function CreatorExperienceForm({
               </div>
 
               <div className="space-y-2">
-                <label className="text-sm text-copy-70">Slug</label>
+                <label htmlFor="experience-slug" className="text-sm text-copy-70">Slug</label>
                 <Input
+                  id="experience-slug"
                   value={form.slug}
                   onChange={(event) => {
                     setSlugTouched(true);
@@ -411,11 +431,30 @@ export function CreatorExperienceForm({
                   className="border-edge/10 bg-inset/20 text-ink placeholder:text-copy-35"
                 />
               </div>
+
+              <div className="space-y-2">
+                <label htmlFor="experience-status" className="text-sm text-copy-70">Status</label>
+                <select
+                  id="experience-status"
+                  value={form.status}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      status: event.target.value as "DRAFT" | "PUBLISHED",
+                    }))
+                  }
+                  className="flex h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
+                >
+                  <option value="DRAFT">Draft</option>
+                  <option value="PUBLISHED">Published</option>
+                </select>
+              </div>
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm text-copy-70">Description</label>
+              <label htmlFor="experience-description" className="text-sm text-copy-70">Description</label>
               <Textarea
+                id="experience-description"
                 value={form.description}
                 onChange={(event) =>
                   setForm((current) => ({
@@ -431,10 +470,11 @@ export function CreatorExperienceForm({
             <div className="space-y-3 rounded-3xl border border-edge/10 bg-inset/10 p-4">
               <div className="grid gap-5 lg:grid-cols-2">
                 <div className="space-y-2">
-                  <label className="text-sm text-copy-70">
+                  <label htmlFor="experience-why-video-source" className="text-sm text-copy-70">
                     WHY video source
                   </label>
                   <select
+                    id="experience-why-video-source"
                     value={form.whyVideoSource}
                     onChange={(event) => {
                       setPendingWhyVideoFile(null);
@@ -471,8 +511,9 @@ export function CreatorExperienceForm({
 
               {form.whyVideoSource === "YOUTUBE" ? (
                 <div className="space-y-2">
-                  <label className="text-sm text-copy-70">YouTube URL</label>
+                  <label htmlFor="experience-why-youtube-url" className="text-sm text-copy-70">YouTube URL</label>
                   <Input
+                    id="experience-why-youtube-url"
                     value={form.whyYoutubeUrl}
                     onChange={(event) =>
                       setForm((current) => ({
@@ -489,12 +530,15 @@ export function CreatorExperienceForm({
               {form.whyVideoSource === "UPLOAD" ? (
                 <div className="space-y-3">
                   <div className="space-y-2">
-                    <label className="text-sm text-copy-70">
+                    <label htmlFor="experience-why-video-file" className="text-sm text-copy-70">
                       WHY video file
                     </label>
                     <Input
+                      key={whyVideoFileKey}
+                      id="experience-why-video-file"
                       type="file"
                       accept=".mp4,.mov,.webm,.m4v,video/mp4,video/quicktime,video/webm,video/x-m4v"
+                      disabled={saving}
                       onChange={(event) =>
                         setPendingWhyVideoFile(event.target.files?.[0] || null)
                       }
@@ -508,9 +552,21 @@ export function CreatorExperienceForm({
                   </p>
 
                   {pendingWhyVideoFile ? (
-                    <p className="text-sm text-copy-65">
-                      Pending file: {pendingWhyVideoFile.name}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <p className="min-w-0 break-words text-sm text-copy-65">
+                        Pending file: {pendingWhyVideoFile.name}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={saving}
+                        onClick={removePendingWhyVideo}
+                        className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+                      >
+                        Remove selected
+                      </Button>
+                    </div>
                   ) : null}
 
                   {form.whyVideoAssetUrl ? (
@@ -524,7 +580,7 @@ export function CreatorExperienceForm({
 
             <div className="grid gap-5 lg:grid-cols-2">
               <div className="space-y-2">
-                <label className="text-sm text-copy-70">Cover image</label>
+                <label htmlFor="experience-cover-url" className="text-sm text-copy-70">Cover image</label>
                 <div className="overflow-hidden rounded-3xl border border-edge/10 bg-glass-5">
                   <div className="aspect-[16/9] bg-inset/25">
                     {coverPreview || form.coverImageUrl ? (
@@ -544,8 +600,13 @@ export function CreatorExperienceForm({
                   </div>
                   <div className="space-y-3 border-t border-edge/10 p-4">
                     <div className="flex flex-wrap items-center gap-3">
+                      <label htmlFor="experience-cover-file" className="sr-only">
+                        Cover image file
+                      </label>
                       <input
+                        key={coverFileKey}
                         ref={fileInputRef}
+                        id="experience-cover-file"
                         type="file"
                         accept=".png,.jpg,.jpeg,.webp"
                         onChange={handleCoverImageSelect}
@@ -561,9 +622,20 @@ export function CreatorExperienceForm({
                       >
                         {pendingCoverFile ? "Cover selected" : "Upload cover image"}
                       </Button>
+                      {pendingCoverFile ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={saving || retryingCover}
+                          onClick={removePendingCover}
+                          className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
+                        >
+                          Remove selected
+                        </Button>
+                      ) : null}
                       {!experienceId ? (
                         <p className="text-xs text-copy-45">
-                          Save the experience first to enable uploads.
+                          You can add a cover image after the first save.
                         </p>
                       ) : (
                         <p className="text-xs text-copy-45">
@@ -572,7 +644,11 @@ export function CreatorExperienceForm({
                       )}
                     </div>
 
+                    <label htmlFor="experience-cover-url" className="sr-only">
+                      Cover image URL
+                    </label>
                     <Input
+                      id="experience-cover-url"
                       value={form.coverImageUrl}
                       onChange={(event) => {
                         if (coverPreview) {
@@ -589,29 +665,12 @@ export function CreatorExperienceForm({
                       className="border-edge/10 bg-inset/20 text-ink placeholder:text-copy-35"
                     />
                     {pendingCoverFile && (
-                      <p className="text-xs text-copy-45">
+                      <p className="min-w-0 break-words text-xs text-copy-45">
                         Pending file: {pendingCoverFile.name}. Save changes to upload and apply it.
                       </p>
                     )}
                   </div>
                 </div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm text-copy-70">Status</label>
-                <select
-                  value={form.status}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      status: event.target.value as "DRAFT" | "PUBLISHED",
-                    }))
-                  }
-                  className="flex h-10 w-full rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-                >
-                  <option value="DRAFT">Draft</option>
-                  <option value="PUBLISHED">Published</option>
-                </select>
               </div>
             </div>
 

@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { config as middlewareConfig } from "../src/middleware";
-import { allNavSets, getNavSet, type NavItem } from "../src/lib/dashboard-nav";
+import { activeChildUrl, allNavSets, getNavSet, type NavItem } from "../src/lib/dashboard-nav";
 
 const root = path.resolve(import.meta.dirname, "..");
 const appDir = path.join(root, "src", "app");
@@ -189,7 +189,7 @@ describe("sidebar navigation sets", () => {
   });
 
   test("role menus link only into their own guarded area", () => {
-    const shared = new Set(["/dashboard", "/profile", "/support", "/dashboard/points"]);
+    const shared = new Set(["/dashboard", "/profile", "/dashboard/points"]);
     const area: Record<string, RegExp> = {
       CREATOR: /^\/dashboard\/creator(\/|$)/,
       BRAND_ADMIN: /^\/dashboard\/brand(\/|$)/,
@@ -208,20 +208,41 @@ describe("sidebar navigation sets", () => {
   test("menu labels per role", () => {
     const top = (role: "USER" | "CREATOR" | "BRAND_ADMIN" | "ADMIN") =>
       getNavSet(role).items.map((i) => i.title);
-    assert.deepEqual(top("USER"), ["Home", "My Learning", "Points and Rewards", "Account and Help"]);
-    assert.deepEqual(top("CREATOR"), ["Overview", "Experiences", "Questions", "Analytics", "Account and Help"]);
+    assert.deepEqual(top("USER"), ["Home", "My Learning", "Points and Rewards", "Profile and security"]);
+    assert.deepEqual(top("CREATOR"), ["Overview", "Experiences", "Questions", "Analytics", "Profile and security"]);
     assert.deepEqual(top("BRAND_ADMIN"), [
-      "Overview", "Campaigns", "Commerce", "Rewards", "Analytics", "Settings", "Account and Help",
+      "Overview", "Campaigns", "Commerce", "Rewards", "Analytics", "Brand settings", "Profile and security",
     ]);
     assert.deepEqual(top("ADMIN"), [
-      "Overview", "Approvals", "Accounts and Brands", "Campaigns", "Operations", "Account and Help",
+      "Overview", "Approvals", "Accounts and Brands", "Campaigns", "Operations", "Profile and security",
     ]);
+  });
+
+  test("Commerce keeps Store, Products and Orders visible, and only the current one is highlighted", () => {
+    const commerce = getNavSet("BRAND_ADMIN").items.find((item) => item.title === "Commerce");
+    assert.deepEqual(commerce?.children?.map((child) => child.title), ["Store", "Products", "Orders"]);
+    const children = commerce!.children!;
+    assert.equal(activeChildUrl("/dashboard/brand/commerce", children), "/dashboard/brand/commerce");
+    assert.equal(activeChildUrl("/dashboard/brand/commerce/orders", children), "/dashboard/brand/commerce/orders");
+    assert.equal(activeChildUrl("/dashboard/brand/commerce/orders/abc", children), "/dashboard/brand/commerce/orders");
+    assert.equal(activeChildUrl("/dashboard/brand/shopify", children), "/dashboard/brand/commerce");
+    assert.equal(activeChildUrl("/dashboard/brand/products", children), "/dashboard/brand/products");
+    assert.equal(activeChildUrl("/dashboard/brand/rewards", children), null);
+  });
+
+  test("the personal points link never competes with Brand Rewards", () => {
+    const titles = (role: "CREATOR" | "BRAND_ADMIN" | "ADMIN") =>
+      getNavSet(role).items.flatMap((item) => (item.children ?? []).map((child) => child.title));
+    for (const role of ["CREATOR", "BRAND_ADMIN", "ADMIN"] as const) {
+      assert.ok(titles(role).includes("My points"), role);
+      assert.ok(!titles(role).includes("Points and Rewards"), role);
+    }
   });
 
   test("global lists stay one click away", () => {
     const hrefs = (role: "CREATOR" | "BRAND_ADMIN" | "ADMIN") =>
       flatten(getNavSet(role).items).map((i) => i.url);
-    for (const url of ["/dashboard/brand/qr-batches", "/dashboard/brand/products", "/dashboard/brand/commerce"]) {
+    for (const url of ["/dashboard/brand/qr-batches", "/dashboard/brand/products", "/dashboard/brand/commerce", "/dashboard/brand/commerce/orders"]) {
       assert.ok(hrefs("BRAND_ADMIN").includes(url), url);
     }
     for (const url of ["/dashboard/creator/courses", "/dashboard/creator/posts"]) {

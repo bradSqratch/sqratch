@@ -12,11 +12,27 @@ import {
 import {
   fetchJson,
   getErrorMessage,
+  RequestError,
 } from "@/components/experience/client-utils";
 import { ExperienceShell, GatePanel, LoadingView, ErrorView, PageCard } from "@/components/experience/experience-shell";
 import { LessonCheckpoint } from "@/components/experience/lesson-checkpoint";
 import type { ExperienceShellData } from "@/components/experience/types";
 import { Button } from "@/components/ui/button";
+import { openDeviceLessonResume } from "@/lib/device-lesson-resume";
+import { createResumeGuard } from "@/lib/lesson-resume-guard";
+import {
+  createLessonProgressSaver,
+  isRetryableSaveError,
+  isViewerChangedError,
+  LessonSaveViewerChangedError,
+  type LessonSaveItem,
+} from "@/lib/lesson-progress-queue";
+import {
+  createPlaybackTracker,
+  formatPlaybackTime,
+  mergePlaybackProgress,
+  resolveResumeStart,
+} from "@/lib/lesson-playback-tracker";
 import {
   lessonRewardLine,
   type ClaimStatus,
@@ -32,6 +48,7 @@ type LessonYouTubePlayer = {
   getCurrentTime: () => number;
   getDuration: () => number;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
+  cueVideoById?: (options: { videoId: string; startSeconds: number }) => void;
   playVideo?: () => void;
   pauseVideo?: () => void;
   getPlayerState?: () => number;
@@ -71,11 +88,15 @@ type LessonWindow = Window &
   };
 
 type LessonResponse = {
+  /** Identifies the viewer this page was opened for; saves carry it so they are never credited to another. */
+  viewerTag: string | null;
+  deviceResume?: { namespace: string; media: string } | null;
   experience: ExperienceShellData;
   course: {
     id: string;
     title: string;
     access: "PUBLIC" | "PRIVATE";
+    lessons?: Array<{ id: string; title: string }>;
   };
   lesson: {
     id: string;
@@ -103,6 +124,7 @@ type LessonResponse = {
 };
 
 type LessonProgressResponse = {
+  viewerTag: string | null;
   lessonProgress: Array<{
     lessonId: string;
     isCompleted: boolean;
@@ -155,6 +177,92 @@ async function loadYouTubeApi() {
   return (window as LessonWindow).YT;
 }
 
+type SavedLessonProgress = {
+  progress: {
+    lessonId: string;
+    lastPositionSeconds: number;
+    isCompleted: boolean;
+    updatedAt: string;
+  };
+};
+
+type LessonSaveEvent =
+  | { type: "saved"; item: LessonSaveItem; result: SavedLessonProgress }
+  | { type: "gave-up"; item: LessonSaveItem; retryable: boolean; viewerChanged: boolean; message: string };
+
+// The viewer tag the page was opened for, so a queued save is never delivered under a different
+// viewer. The server checks it against the real session too; this is only the first line.
+let currentViewerKey: string | undefined;
+
+/** The server refused a save because the cookies now belong to a different viewer than the page's. */
+const isViewerRejection = (error: unknown) =>
+  error instanceof RequestError &&
+  error.status === 409 &&
+  typeof error.code === "string" &&
+  error.code.startsWith("VIEWER_");
+
+/** Abort a save the server has not answered within this long; it is then retried. */
+const SAVE_TIMEOUT_MS = 15000;
+
+const lessonSaveListeners = new Set<(event: LessonSaveEvent) => void>();
+
+// One queue for the whole page session, so a pending save outlives the lesson component that
+// requested it (the lesson route is a dynamic segment and remounts on every lesson change).
+const lessonSaver = createLessonProgressSaver<SavedLessonProgress>({
+  send: async (item, signal) => {
+    try {
+      return await fetchJson<SavedLessonProgress>("/api/progress/lesson", {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json" },
+      // The completion must survive the page being closed or navigated away right after the end.
+      keepalive: item.kind === "completed",
+      body: JSON.stringify({
+        viewerTag: item.viewerKey,
+        lessonId: item.lessonId,
+        lastPositionSeconds: Math.floor(item.seconds),
+        isCompleted: item.isCompleted,
+        eventName: item.eventName,
+        progressPercent:
+          item.duration && item.duration > 0
+            ? Math.min(100, Math.round((item.seconds / item.duration) * 100))
+            : null,
+      }),
+      });
+    } catch (error) {
+      // Never an ordinary failure: the server will not accept this save for the current viewer.
+      if (isViewerRejection(error)) {
+        throw new LessonSaveViewerChangedError(
+          "You are signed in as a different account than this page was opened for.",
+        );
+      }
+      throw error;
+    }
+  },
+  isRetryable: isRetryableSaveError,
+  timeoutMs: SAVE_TIMEOUT_MS,
+  getViewerKey: () => currentViewerKey,
+  schedule: (run, delayMs) => {
+    window.setTimeout(run, delayMs);
+  },
+  onSaved: (item, result) => {
+    lessonSaveListeners.forEach((listener) => listener({ type: "saved", item, result }));
+  },
+  onGiveUp: (item, error) => {
+    console.error("Failed to save lesson progress:", error);
+    const viewerChanged = isViewerChangedError(error);
+    lessonSaveListeners.forEach((listener) =>
+      listener({
+        type: "gave-up",
+        item,
+        viewerChanged,
+        retryable: viewerChanged || isRetryableSaveError(error),
+        message: getErrorMessage(error, "Progress could not be saved."),
+      }),
+    );
+  },
+});
+
 function extractYouTubeId(url: string) {
   try {
     const parsed = new URL(url);
@@ -174,6 +282,10 @@ function extractYouTubeId(url: string) {
   }
 }
 
+function productStoreHost(productUrl: string) {
+  try { return new URL(productUrl).hostname; } catch { return ""; }
+}
+
 export function ExperienceLessonClient({
   experienceSlug,
   lessonId,
@@ -188,216 +300,337 @@ export function ExperienceLessonClient({
   const [products, setProducts] = useState<LessonProductsResponse["items"]>([]);
   const [productsLoading, setProductsLoading] = useState(false);
   const [productsError, setProductsError] = useState<string | null>(null);
-  const [clickingProductId, setClickingProductId] = useState<string | null>(null);
+  const recentProductClickRef = useRef<{ id: string; at: number } | null>(null);
+  const [checkpointQualified, setCheckpointQualified] = useState(false);
   const ytPlayerRef = useRef<LessonYouTubePlayer | null>(null);
   const ytPollRef = useRef<number | null>(null);
   const resumePositionRef = useRef(0);
+  const localResumeRef = useRef<ReturnType<typeof openDeviceLessonResume>>(null);
+  const lastLocalTick = useRef(0);
+  const hasPlayedRef = useRef(false);
+  const resumeCompletedRef = useRef(false);
+
+  const rememberPosition = useCallback((seconds: number, immediate = false) => {
+    if (!hasPlayedRef.current || resumeCompletedRef.current) return;
+    const now = Date.now();
+    if (!immediate && now - lastLocalTick.current < 5_000) return;
+    lastLocalTick.current = now;
+    localResumeRef.current?.write(seconds);
+  }, []);
+  const ytVideoIdRef = useRef<string | null>(null);
+  const resumeGuardRef = useRef<ReturnType<typeof createResumeGuard> | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const playerId = useId();
-  const startedSentRef = useRef(false);
-  const completedSentRef = useRef(false);
-  const lastProgressSentAtRef = useRef(0);
-  const submittingRef = useRef(false);
+  const lessonIdRef = useRef(lessonId);
+  // The playback rules (started once, completion once, keep saving after 95%) live in one place so
+  // the YouTube and uploaded players cannot drift apart.
+  const [tracker] = useState(() =>
+    createPlaybackTracker({
+      now: () => Date.now(),
+      enqueue: (save) => {
+        lessonSaver.enqueue({
+          lessonId: lessonIdRef.current,
+          viewerKey: currentViewerKey,
+          ...save,
+        });
+      },
+    }),
+  );
+  const [resumeOffer, setResumeOffer] = useState<{ seconds: number } | null>(null);
+  const [saveFailure, setSaveFailure] = useState<{
+    retryable: boolean;
+    viewerChanged?: boolean;
+    message: string;
+  } | null>(null);
 
   const currentLessonProgress = progress?.lessonProgress[0] || null;
+  const isCompleted = currentLessonProgress?.isCompleted === true || checkpointQualified;
+
+  const onCheckpointQualified = useCallback(() => {
+    resumeCompletedRef.current = true;
+    tracker.confirmed();
+    setCheckpointQualified(true);
+  }, [tracker]);
 
   useEffect(() => {
-    resumePositionRef.current = currentLessonProgress?.lastPositionSeconds || 0;
-  }, [currentLessonProgress?.lastPositionSeconds]);
+    resumePositionRef.current = localResumeRef.current?.position ?? currentLessonProgress?.lastPositionSeconds ?? 0;
+    resumeCompletedRef.current = isCompleted;
+    if (isCompleted) setResumeOffer(null);
+  }, [currentLessonProgress?.lastPositionSeconds, isCompleted]);
 
   useEffect(() => {
-    startedSentRef.current = false;
-    completedSentRef.current = false;
-    lastProgressSentAtRef.current = 0;
+    // Already credited: replays and later ticks need no completion request.
+    if (currentLessonProgress?.isCompleted && currentLessonProgress.lessonId === lessonId) {
+      tracker.confirmed();
+    }
+  }, [currentLessonProgress?.isCompleted, currentLessonProgress?.lessonId, lessonId, tracker]);
+
+  useEffect(() => {
+    tracker.reset();
+    localResumeRef.current = null;
+    hasPlayedRef.current = false;
+    lastLocalTick.current = 0;
+    recentProductClickRef.current = null;
+    setCheckpointQualified(false);
+    lessonIdRef.current = lessonId;
     resumePositionRef.current = 0;
+    resumeCompletedRef.current = false;
+    setResumeOffer(null);
+    // A completion that could not be saved earlier is still retryable when the viewer comes back.
+    const unsaved = lessonSaver
+      .failures()
+      .find((item) => item.lessonId === lessonId && item.kind === "completed" && item.viewerKey === currentViewerKey);
+    setSaveFailure(
+      unsaved ? { retryable: true, message: "Progress could not be saved." } : null,
+    );
 
     if (ytPollRef.current) {
       window.clearInterval(ytPollRef.current);
       ytPollRef.current = null;
     }
-  }, [lessonId]);
+  }, [lessonId, tracker]);
 
   useEffect(() => {
+    if (!data) return;
+    currentViewerKey = data.viewerTag ?? undefined;
+  }, [data]);
+
+  useEffect(() => {
+    let cancelled = false;
     async function load() {
       setLoading(true);
       setError(null);
 
       try {
-        const [lessonResult, progressResult] = await Promise.all([
-          fetchJson<LessonResponse>(
-            `/api/public/experience/${experienceSlug}/lessons/${lessonId}`,
-          ),
-          fetchJson<LessonProgressResponse>(`/api/progress/lesson?lessonId=${lessonId}`),
-        ]);
+        // Opening a lesson can establish a guest cookie. Read progress only after that response
+        // so both responses describe the same viewer, including on the first visit.
+        const lessonResult = await fetchJson<LessonResponse>(
+          `/api/public/experience/${experienceSlug}/lessons/${lessonId}`,
+        );
+        const progressResult = await fetchJson<LessonProgressResponse>(
+          `/api/progress/lesson?lessonId=${lessonId}`,
+        );
 
+        if (!lessonResult.viewerTag || lessonResult.viewerTag !== progressResult.viewerTag) {
+          throw new Error("Your account changed while this page was loading. Reload to continue.");
+        }
+
+        if (cancelled) return;
+        if (lessonResult.deviceResume) {
+          try {
+            localResumeRef.current = openDeviceLessonResume(lessonResult.deviceResume, window.localStorage);
+          } catch { /* browser storage may be blocked */ }
+        }
+        const saved = progressResult.lessonProgress[0];
+        resumePositionRef.current = localResumeRef.current?.position ?? saved?.lastPositionSeconds ?? 0;
+        resumeCompletedRef.current = saved?.isCompleted === true;
         setData(lessonResult);
         setProgress(progressResult);
       } catch (error) {
-        setError(getErrorMessage(error, "Failed to load lesson."));
+        if (!cancelled) setError(getErrorMessage(error, "Failed to load lesson."));
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
-    load();
+    void load();
+    return () => { cancelled = true; };
   }, [experienceSlug, lessonId]);
 
   useEffect(() => {
-    if (!data?.canAccess) {
-      setProducts([]);
-      setProductsError(null);
-      setProductsLoading(false);
-      return;
-    }
+    if (!data?.canAccess || data.lesson.id !== lessonId) return;
+    const controller = new AbortController();
+    setProducts([]);
+    setProductsLoading(true);
+    setProductsError(null);
 
     async function loadProducts() {
-      setProductsLoading(true);
-      setProductsError(null);
-
       try {
-        // Validated at RUNTIME, not merely cast. `fetchJson` ends in `as T`,
-        // so a body missing `items` previously left `products` undefined and
-        // the render threw on `products.length === 0`.
         const parsed = parsePublicLessonProducts(
           await fetchJson<unknown>(
             `/api/public/experience/${experienceSlug}/lessons/${lessonId}/products`,
+            { signal: controller.signal },
           ),
         );
-
-        if (!parsed) {
-          // An inaccessible lesson legitimately returns `items: []`, which
-          // parses fine and renders the empty state. Reaching here means the
-          // payload itself was malformed, which is an error, not "no products".
-          setProducts([]);
-          setProductsError("Failed to load lesson products.");
-          return;
-        }
-
+        if (controller.signal.aborted) return;
+        if (!parsed) throw new Error("Failed to load lesson products.");
         setProducts(parsed.items);
       } catch (error) {
-        setProductsError(
-          getErrorMessage(error, "Failed to load lesson products."),
-        );
+        if (!controller.signal.aborted) {
+          setProductsError(getErrorMessage(error, "Failed to load lesson products."));
+        }
       } finally {
-        setProductsLoading(false);
+        if (!controller.signal.aborted) setProductsLoading(false);
       }
     }
 
     void loadProducts();
-  }, [data?.canAccess, experienceSlug, lessonId]);
+    return () => controller.abort();
+  }, [data?.canAccess, data?.lesson.id, experienceSlug, lessonId]);
 
-  const sendProgress = useCallback(async (
-    seconds: number,
-    eventName: "lesson_started" | "lesson_progress" | "lesson_completed",
-    isCompleted: boolean,
-    duration?: number,
-  ) => {
-    if (submittingRef.current) {
-      return;
-    }
+  // Applies save results for the lesson currently on screen. A result for a lesson the viewer has
+  // already left is ignored here, so a late response can never overwrite the new lesson's state.
+  useEffect(() => {
+    const listener = (event: LessonSaveEvent) => {
+      if (event.item.lessonId !== lessonIdRef.current) {
+        return;
+      }
 
-    submittingRef.current = true;
+      // A result (success or held) for a viewer other than the one on this page must never touch
+      // this page's state: after navigation the page belongs to the new viewer.
+      if (event.item.viewerKey && event.item.viewerKey !== currentViewerKey) {
+        return;
+      }
 
-    try {
-      const progressResult = await fetchJson<{
-        progress: {
-          lessonId: string;
-          lastPositionSeconds: number;
-          isCompleted: boolean;
-          updatedAt: string;
-        };
-      }>("/api/progress/lesson", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          lessonId,
-          lastPositionSeconds: Math.floor(seconds),
-          isCompleted,
-          eventName,
-          progressPercent:
-            duration && duration > 0
-              ? Math.min(100, Math.round((seconds / duration) * 100))
-              : null,
-        }),
-      });
+      if (event.type === "gave-up") {
+        if (event.item.kind === "completed" || event.viewerChanged) {
+          // Allow the next near-end tick or end event to ask again, and tell the viewer.
+          if (event.item.kind === "completed") tracker.completionFailed();
+          setSaveFailure({
+            retryable: event.retryable,
+            viewerChanged: event.viewerChanged,
+            message: event.message,
+          });
+        }
+        return;
+      }
+
+      if (event.item.kind === "completed") {
+        tracker.confirmed();
+        setSaveFailure(null);
+      }
 
       setProgress((previous) => ({
-        lessonProgress: [
-          {
-            lessonId: progressResult.progress.lessonId,
-            lastPositionSeconds: progressResult.progress.lastPositionSeconds,
-            isCompleted: progressResult.progress.isCompleted,
-            updatedAt: progressResult.progress.updatedAt,
-          },
-        ],
+        viewerTag: event.item.viewerKey ?? null,
+        lessonProgress: [mergePlaybackProgress(previous?.lessonProgress[0], event.result.progress)],
         courseProgress: previous?.courseProgress || [],
       }));
-    } catch (error) {
-      console.error("Failed to save lesson progress:", error);
-    } finally {
-      submittingRef.current = false;
+    };
+
+    // A completion still queued behind another save, or waiting to retry, lives only in memory:
+    // send it as the page is hidden or closed. If the page was only backgrounded, a transient
+    // failure there defers the completion instead of giving up, and it is re-queued on return.
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        lessonSaver.flush();
+      } else {
+        lessonSaver.resume();
+      }
+    };
+    const onPageHide = () => {
+      // Re-read the actual playhead at exit. Older tabs cannot overwrite a newer
+      // device choice, even if their pagehide callback fires later.
+      try {
+        const seconds = videoRef.current?.currentTime ?? ytPlayerRef.current?.getCurrentTime?.();
+        if (seconds !== undefined) rememberPosition(seconds, true);
+      } catch {
+        // The YouTube embed may already be gone during teardown.
+      } finally {
+        lessonSaver.flush();
+      }
+    };
+    const onPageShow = () => lessonSaver.resume();
+
+    lessonSaveListeners.add(listener);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      lessonSaveListeners.delete(listener);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [rememberPosition, tracker]);
+
+  // Saves go through one shared queue (see lesson-progress-queue.ts): nothing is dropped while
+  // another save is in flight, progress ticks coalesce, a completion is retried a bounded number
+  // of times, and the queue outlives this component. The completion is marked "sent" only when
+  // the server confirms it (see the listener above).
+  const retrySave = useCallback(() => {
+    if (lessonSaver.retry(lessonId)) {
+      tracker.retrying();
+      setSaveFailure(null);
+    } else if (saveFailure?.viewerChanged && lessonSaver.retry(lessonId, "started")) {
+      setSaveFailure(null);
+    } else if (saveFailure?.viewerChanged) {
+      // Only progress ticks were held: let this viewer send again; the server still verifies who it is.
+      lessonSaver.releaseViewer(currentViewerKey);
+      setSaveFailure(null);
     }
-  }, [lessonId]);
+  }, [lessonId, saveFailure?.viewerChanged, tracker]);
 
-  const maybeSendProgress = useCallback((
-    seconds: number,
-    duration: number,
-    force = false,
-  ) => {
-    const now = Date.now();
-
-    if (!force && now - lastProgressSentAtRef.current < 15000) {
-      return;
+  // The player is already cued at the resume point, so these never seek-and-autoplay behind the
+  // viewer's back: Resume is an explicit Play, Start over only moves the playhead.
+  const startOrResume = useCallback(() => {
+    resumeGuardRef.current?.markInteracted();
+    setResumeOffer(null);
+    if (videoRef.current) {
+      void videoRef.current.play();
+    } else {
+      if (!resumeCompletedRef.current) localResumeRef.current?.begin();
+      ytPlayerRef.current?.playVideo?.();
     }
+  }, []);
 
-    lastProgressSentAtRef.current = now;
-
-    const percent = duration > 0 ? seconds / duration : 0;
-    const isCompleted = percent >= 0.95;
-
-    void sendProgress(
-      seconds,
-      isCompleted ? "lesson_completed" : "lesson_progress",
-      isCompleted,
-      duration,
-    );
-
-    if (isCompleted) {
-      completedSentRef.current = true;
+  const startOver = useCallback(() => {
+    resumeGuardRef.current?.markInteracted();
+    if (!resumeCompletedRef.current) localResumeRef.current?.write(0, true);
+    hasPlayedRef.current = false;
+    if (ytPollRef.current !== null) {
+      window.clearInterval(ytPollRef.current);
+      ytPollRef.current = null;
     }
-  }, [sendProgress]);
+    resumePositionRef.current = 0;
+    setResumeOffer(null);
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.currentTime = 0;
+    } else if (ytVideoIdRef.current) {
+      ytPlayerRef.current?.cueVideoById?.({
+        videoId: ytVideoIdRef.current,
+        startSeconds: 0,
+      });
+    }
+  }, []);
+
+  function pauseAndSave() {
+    try {
+      const video = videoRef.current;
+      const youtube = ytPlayerRef.current;
+      const position = video?.currentTime ?? youtube?.getCurrentTime?.();
+      if (position !== undefined) {
+        rememberPosition(position, true);
+        tracker.tick(position, video?.duration ?? youtube?.getDuration?.() ?? 0, true);
+      }
+    } catch {
+      // A YouTube embed can be unavailable while it is initializing.
+    }
+    videoRef.current?.pause();
+    try {
+      ytPlayerRef.current?.pauseVideo?.();
+    } catch {
+      // Keep synchronous user navigation available while the embed initializes.
+    }
+  }
 
   function handleOpenProduct(product: LessonProductsResponse["items"][number]) {
-    // Every item here is a `CampaignLessonProduct` (see the GET route this list
-    // is fetched from), so `product.id` is always an opaque
-    // `CampaignLessonProduct.id` and always routes through the server-side
-    // click-attribution hop. The raw `product.productUrl` is deliberately never
-    // opened directly: that would bypass the public-storefront gate, the
-    // campaign-scope check, and attribution.
-    //
-    // `id` is interpolated into a URL PATH, so it is re-checked against the
-    // path-safe alphabet at the point of use. `parsePublicLessonProducts`
-    // already rejects an item carrying an unsafe id; this fails closed if a
-    // future caller ever renders an unvalidated item.
-    if (!isSafeClickPathSegment(product.id)) {
-      return;
-    }
-
-    setClickingProductId(product.id);
-    // The server-side click hop is the sole commerce click evidence.
+    if (!isSafeClickPathSegment(product.id)) return;
+    const at = Date.now();
+    const recent = recentProductClickRef.current;
+    if (recent?.id === product.id && at - recent.at < 800) return;
+    recentProductClickRef.current = { id: product.id, at };
+    pauseAndSave();
+    // This synchronous, user-initiated redirect records the click server-side.
     window.open(
       `/api/public/experience/${encodeURIComponent(experienceSlug)}/lessons/${encodeURIComponent(lessonId)}/products/click/${product.id}`,
       "_blank",
       "noopener,noreferrer",
     );
-    setClickingProductId((current) => (current === product.id ? null : current));
   }
 
   useEffect(() => {
-    if (!data?.canAccess) {
-      return;
-    }
+    if (!data?.canAccess || data.lesson.id !== lessonId) return;
 
     if (data.lesson.videoSource !== "YOUTUBE" || !data.lesson.youtubeUrl) {
       return;
@@ -420,6 +653,11 @@ export function ExperienceLessonClient({
         return;
       }
 
+      ytVideoIdRef.current = videoId;
+      // Cue at zero until the duration is known. An explicit Play while metadata is
+      // still loading starts there and the resume guard must leave that playback alone.
+      let hasPlayed = false;
+      let wasPaused = true;
       ytPlayerRef.current = new YT.Player(playerId, {
         videoId,
         playerVars: {
@@ -429,28 +667,48 @@ export function ExperienceLessonClient({
         },
         events: {
           onReady: (event: { target: LessonYouTubePlayer }) => {
-            const resumeAt = resumePositionRef.current;
-            if (resumeAt > 0) {
-              event.target.seekTo(resumeAt, true);
-            }
+            // The duration may not be known yet (getDuration() is 0 until metadata arrives): the
+            // guard decides now if it can, and otherwise keeps asking, a bounded number of times.
+            if (cancelled || hasPlayed) return;
+            const target = event.target;
+            resumeGuardRef.current?.cancel();
+            const guard = createResumeGuard({
+              getSaved: () => ({
+                lastPositionSeconds: resumePositionRef.current,
+                isCompleted: resumeCompletedRef.current,
+              }),
+              getDuration: () => target.getDuration(),
+              getCurrentTime: () => target.getCurrentTime(),
+              cuedAtSeconds: 0,
+              cueAt: (seconds) => target.cueVideoById?.({ videoId, startSeconds: seconds }),
+              setOffer: setResumeOffer,
+              schedule: (run, delayMs) => {
+                const handle = window.setTimeout(run, delayMs);
+                return () => window.clearTimeout(handle);
+              },
+            });
+            resumeGuardRef.current = guard;
+            guard.start();
           },
           onStateChange: (event: {
             target: LessonYouTubePlayer;
             data: number;
           }) => {
+            if (cancelled) return;
             const player = event.target;
             const playerState = (window as LessonWindow).YT?.PlayerState;
 
+            // Cued / buffering / unstarted often arrive together with the duration.
+            if (event.data !== playerState?.PLAYING) resumeGuardRef.current?.nudge();
+
             if (event.data === playerState?.PLAYING) {
-              if (!startedSentRef.current) {
-                startedSentRef.current = true;
-                void sendProgress(
-                  player.getCurrentTime(),
-                  "lesson_started",
-                  false,
-                  player.getDuration(),
-                );
-              }
+              if (wasPaused && !resumeCompletedRef.current) localResumeRef.current?.begin();
+              wasPaused = false;
+              hasPlayed = true;
+              hasPlayedRef.current = true;
+              resumeGuardRef.current?.markInteracted();
+              setResumeOffer(null);
+              tracker.playing(player.getCurrentTime(), player.getDuration());
 
               if (ytPollRef.current) {
                 window.clearInterval(ytPollRef.current);
@@ -459,32 +717,30 @@ export function ExperienceLessonClient({
               ytPollRef.current = window.setInterval(() => {
                 const currentTime = player.getCurrentTime();
                 const duration = player.getDuration();
-                maybeSendProgress(currentTime, duration);
+                rememberPosition(currentTime);
+                tracker.tick(currentTime, duration);
               }, 5000);
             }
 
             if (event.data === playerState?.PAUSED) {
+              wasPaused = true;
               if (ytPollRef.current) {
                 window.clearInterval(ytPollRef.current);
                 ytPollRef.current = null;
               }
               const currentTime = player.getCurrentTime();
               const duration = player.getDuration();
-              maybeSendProgress(currentTime, duration, true);
+              rememberPosition(currentTime, true);
+              tracker.tick(currentTime, duration, true);
             }
 
-            if (event.data === playerState?.ENDED && !completedSentRef.current) {
+            if (event.data === playerState?.ENDED) {
+              wasPaused = true;
               if (ytPollRef.current) {
                 window.clearInterval(ytPollRef.current);
                 ytPollRef.current = null;
               }
-              completedSentRef.current = true;
-              void sendProgress(
-                player.getDuration(),
-                "lesson_completed",
-                true,
-                player.getDuration(),
-              );
+              tracker.ended(player.getDuration());
             }
           },
         },
@@ -493,6 +749,8 @@ export function ExperienceLessonClient({
 
     return () => {
       cancelled = true;
+      resumeGuardRef.current?.cancel();
+      resumeGuardRef.current = null;
       if (ytPollRef.current) {
         window.clearInterval(ytPollRef.current);
         ytPollRef.current = null;
@@ -502,20 +760,26 @@ export function ExperienceLessonClient({
     };
   }, [
     data?.canAccess,
+    data?.lesson.id,
     data?.lesson.videoSource,
     data?.lesson.youtubeUrl,
     lessonId,
-    maybeSendProgress,
     playerId,
-    sendProgress,
+    rememberPosition,
+    tracker,
   ]);
 
-  if (loading) {
+  if (loading || (data && data.lesson.id !== lessonId && !error)) {
     return <LoadingView label="Loading lesson..." />;
   }
 
   if (error || !data) {
-    return <ErrorView message={error || "Lesson not found."} />;
+    return <ErrorView
+        message={error || "Lesson not found."}
+        onRetry={() => window.location.reload()}
+        href={`/x/${experienceSlug}`}
+        backLabel="Back to experience"
+      />;
   }
 
   const policy: ParticipationPolicy =
@@ -524,120 +788,147 @@ export function ExperienceLessonClient({
   const isOwner = data.experience.isCreatorOwner === true;
   const rewardLine = lessonRewardLine({ policy, points: rewardPoints, isOwner });
 
-  return (
-    <ExperienceShell
-      experience={data.experience}
-      activeTab="learn"
-      actions={
-        <div className="space-y-3">
-          <Button
-            asChild
-            variant="outline"
-            className="w-full rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
-          >
-            <Link href={`/x/${data.experience.slug}/courses/${data.course.id}`}>
-              Back to Course
-            </Link>
-          </Button>
-          {data.nextLesson && (
-            <Button
-              asChild
-              className="w-full rounded-full border border-edge bg-primary text-primary-foreground"
-            >
-              <Link href={`/x/${data.experience.slug}/lessons/${data.nextLesson.id}`}>
-                Next Lesson
-              </Link>
-            </Button>
-          )}
-        </div>
-      }
-    >
-      {!data.canAccess ? (
-        <GatePanel
-          experience={data.experience}
-          returnTo={`/x/${experienceSlug}/lessons/${lessonId}`}
-          title="This Lesson Is Locked"
-          description="Private lesson playback opens after you log in and unlock the linked campaign."
-        />
-      ) : (
-        <div className="grid gap-6 xl:grid-cols-[1.25fr_0.75fr]">
-          <PageCard className="overflow-hidden">
-            <div className="space-y-6">
-              <div>
-                <p className="text-xs uppercase tracking-[0.24em] text-copy-45">
-                  {data.course.title}
-                </p>
-                <h2 className="mt-2 text-3xl font-semibold">{data.lesson.title}</h2>
-                {data.lesson.description && (
-                  <p className="mt-3 max-w-3xl text-sm leading-7 text-copy-70">
-                    {data.lesson.description}
-                  </p>
-                )}
-              </div>
+  const courseHref = `/x/${data.experience.slug}/courses/${data.course.id}`;
+  const lessonHref = (id: string) => `/x/${data.experience.slug}/lessons/${id}`;
 
+  return (
+    <ExperienceShell experience={data.experience} activeTab="learn" compactLesson>
+      <div className="mx-auto min-w-0 max-w-4xl space-y-5 pb-4">
+        <header className="space-y-2">
+          <nav aria-label="Lesson breadcrumb" className="min-w-0 text-sm text-copy-70">
+            <Link href={courseHref} className="break-words underline underline-offset-4">
+              {data.course.title}
+            </Link>
+          </nav>
+          <h1 className="break-words text-2xl font-semibold leading-tight sm:text-3xl">{data.lesson.title}</h1>
+          {isCompleted ? <p className="text-sm text-copy-65">Completed</p>
+            : currentLessonProgress && currentLessonProgress.lastPositionSeconds > 0
+              ? <p className="text-sm text-copy-65">In progress</p>
+              : null}
+        </header>
+        {!data.canAccess ? (
+          <GatePanel experience={data.experience} returnTo={lessonHref(lessonId)} surface="lesson" />
+        ) : (
+          <>
+            <div className="min-w-0 space-y-3">
               {data.lesson.videoSource === "UPLOAD" && data.lesson.videoAssetUrl ? (
                 <video
+                  ref={videoRef}
                   controls
-                  className="aspect-video w-full rounded-3xl border border-edge/10 bg-black"
+                  playsInline
+                  className="mx-auto max-h-[70svh] w-full rounded-xl border border-edge/10 bg-black object-contain"
                   src={data.lesson.videoAssetUrl}
                   onLoadedMetadata={(event) => {
-                    const resumeAt =
-                      currentLessonProgress?.lastPositionSeconds || 0;
-
-                    if (
-                      resumeAt > 0 &&
-                      event.currentTarget.duration > resumeAt + 5
-                    ) {
-                      event.currentTarget.currentTime = resumeAt;
+                    if (!event.currentTarget.paused || hasPlayedRef.current) return;
+                    // Position the playhead only; never start playback.
+                    const plan = resolveResumeStart({
+                      lastPositionSeconds: resumePositionRef.current,
+                      isCompleted: resumeCompletedRef.current,
+                      durationSeconds: event.currentTarget.duration,
+                    });
+                    if (plan.startSeconds > 0) {
+                      event.currentTarget.currentTime = plan.startSeconds;
                     }
+                    setResumeOffer(plan.offer ? { seconds: plan.startSeconds } : null);
                   }}
                   onPlay={(event) => {
-                    if (!startedSentRef.current) {
-                      startedSentRef.current = true;
-                      void sendProgress(
-                        event.currentTarget.currentTime,
-                        "lesson_started",
-                        false,
-                        event.currentTarget.duration,
-                      );
-                    }
-                  }}
-                  onTimeUpdate={(event) =>
-                    maybeSendProgress(
+                    hasPlayedRef.current = true;
+                    if (!resumeCompletedRef.current) localResumeRef.current?.begin();
+                    setResumeOffer(null);
+                    tracker.playing(
                       event.currentTarget.currentTime,
-                      event.currentTarget.duration,
-                    )
-                  }
-                  onEnded={(event) => {
-                    if (completedSentRef.current) {
-                      return;
-                    }
-
-                    completedSentRef.current = true;
-                    void sendProgress(
-                      event.currentTarget.duration,
-                      "lesson_completed",
-                      true,
                       event.currentTarget.duration,
                     );
                   }}
+                  onPause={(event) => {
+                    const { currentTime, duration } = event.currentTarget;
+                    rememberPosition(currentTime, true);
+                    tracker.tick(currentTime, duration, true);
+                  }}
+                  onTimeUpdate={(event) => {
+                    const { currentTime, duration, paused } = event.currentTarget;
+                    if (!paused) rememberPosition(currentTime);
+                    tracker.tick(currentTime, duration);
+                  }}
+                  onEnded={(event) => tracker.ended(event.currentTarget.duration)}
                 />
-              ) : (
+              ) : data.lesson.youtubeUrl ? (
+                <div className="mx-auto aspect-video w-full max-w-[124svh] overflow-hidden rounded-xl border border-edge/10 bg-black">
+                  <div id={playerId} className="size-full" />
+                </div>
+              ) : <p className="text-sm text-copy-65">This lesson has no available video.</p>}
+
+              {resumeOffer ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-copy-70">
+                  <span className="tabular-nums">
+                    Resumes at {formatPlaybackTime(resumeOffer.seconds)}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="rounded-full"
+                    onClick={startOrResume}
+                  >
+                    Resume
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="rounded-full border-edge/20 bg-transparent"
+                    onClick={startOver}
+                  >
+                    Start over
+                  </Button>
+                </div>
+              ) : null}
+
+              {saveFailure ? (
                 <div
-                  id={playerId}
-                  className="aspect-video w-full overflow-hidden rounded-3xl border border-edge/10 bg-black"
-                />
-              )}
+                  role="alert"
+                  className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200"
+                >
+                  <span>
+                    {saveFailure.viewerChanged
+                      ? "Your account changed in another tab, so this lesson's progress wasn't saved. Switch back to the original account and Retry, or reload to continue with the current account."
+                      : `Progress not saved.${saveFailure.retryable ? "" : ` ${saveFailure.message}`}`}
+                  </span>
+                  {saveFailure.retryable ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="rounded-full border-amber-500/40 bg-transparent"
+                      onClick={retrySave}
+                    >
+                      Retry
+                    </Button>
+                  ) : null}
+                  {saveFailure.viewerChanged ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="rounded-full border-amber-500/40 bg-transparent"
+                      onClick={() => window.location.reload()}
+                    >
+                      Reload
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
 
               {rewardLine ? (
                 <p className="text-sm font-medium text-copy-70">{rewardLine}</p>
               ) : null}
             </div>
-          </PageCard>
 
-          <div className="space-y-6">
+            <div className="space-y-5">
             {policy === "CHECKPOINT" ? (
               <LessonCheckpoint
+                key={data.viewerTag}
+                viewerTag={data.viewerTag ?? null}
+                onQualified={onCheckpointQualified}
                 experienceSlug={experienceSlug}
                 lessonId={lessonId}
                 points={rewardPoints}
@@ -648,46 +939,30 @@ export function ExperienceLessonClient({
               />
             ) : null}
 
-            <PageCard>
-              <h3 className="text-xl font-semibold">Progress</h3>
-              <p className="mt-3 text-sm text-copy-65">
-                {currentLessonProgress?.isCompleted
-                  ? "Completed"
-                  : currentLessonProgress?.lastPositionSeconds
-                    ? `Resume from ${currentLessonProgress.lastPositionSeconds}s`
-                    : "Not started yet"}
-              </p>
-              <div className="mt-6 flex flex-wrap gap-3">
+            <div className="space-y-3">
+              {policy === "CHECKPOINT" && !isCompleted && !isOwner ? (
+                <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-copy-80">
+                  This lesson is not complete until you answer its checkpoint correctly. You can still move on to another lesson.
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-start gap-3">
                 {data.previousLesson && (
-                  <Button
-                    asChild
-                    variant="outline"
-                    className="rounded-full border-edge/20 bg-transparent text-ink hover:bg-glass-10"
-                  >
-                    <Link
-                      href={`/x/${data.experience.slug}/lessons/${data.previousLesson.id}`}
-                    >
-                      Previous
-                    </Link>
+                  <Button asChild variant="outline" className="rounded-full">
+                    <Link href={lessonHref(data.previousLesson.id)} onClick={pauseAndSave}>Previous lesson</Link>
                   </Button>
                 )}
-                {data.nextLesson && (
-                  <Button
-                    asChild
-                    className="rounded-full border border-edge bg-primary text-primary-foreground"
-                  >
-                    <Link
-                      href={`/x/${data.experience.slug}/lessons/${data.nextLesson.id}`}
-                    >
-                      Next
-                    </Link>
-                  </Button>
-                )}
+                <Button asChild className="h-auto max-w-full whitespace-normal rounded-full py-2 text-left">
+                  <Link href={data.nextLesson ? lessonHref(data.nextLesson.id) : courseHref} onClick={pauseAndSave}>
+                    {data.nextLesson ? `Next: ${data.nextLesson.title}` : "Back to course"}
+                  </Link>
+                </Button>
               </div>
-            </PageCard>
+            </div>
+
+            {data.lesson.description && <p className="break-words text-sm leading-6 text-copy-70">{data.lesson.description}</p>}
 
             <PageCard>
-              <h3 className="text-xl font-semibold">Related Products</h3>
+              <h2 className="text-xl font-semibold">Related Products</h2>
               <div className="mt-5 space-y-4">
                 {productsLoading ? (
                   <p className="text-sm text-copy-65">
@@ -716,17 +991,18 @@ export function ExperienceLessonClient({
                                provider product images vary in aspect ratio and
                                `object-cover` cropped tall bottle shots. The
                                thumbnail footprint is unchanged. */
-                            className="h-16 w-16 rounded-2xl bg-glass-5 object-contain p-1"
+                            className="h-16 w-16 shrink-0 rounded-2xl bg-glass-5 object-contain p-1"
                           />
                         ) : (
                           <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-glass-8 text-xs text-copy-45">
                             Link
                           </div>
                         )}
-                        <div>
-                          <p className="font-medium">
+                        <div className="min-w-0">
+                          <p className="break-words font-medium">
                             {product.title || "Shop product"}
                           </p>
+                          <p className="break-all text-sm text-copy-65">{productStoreHost(product.productUrl)}</p>
                           {product.priceText && (
                             <p className="mt-1 text-sm text-copy-55">
                               {product.priceText}
@@ -738,21 +1014,35 @@ export function ExperienceLessonClient({
                       <Button
                         type="button"
                         onClick={() => handleOpenProduct(product)}
-                        disabled={clickingProductId === product.id}
                         className="mt-4 w-full rounded-full border border-edge bg-primary text-primary-foreground"
                       >
-                        {clickingProductId === product.id
-                          ? "Opening..."
-                          : "View product"}
+                        View product · opens in a new tab
                       </Button>
                     </div>
                   ))
                 )}
               </div>
             </PageCard>
-          </div>
-        </div>
-      )}
+            </div>
+            <details className="rounded-xl border border-edge/15 p-4 text-sm">
+              <summary className="cursor-pointer font-medium">Course outline</summary>
+              <ol className="mt-3 space-y-2">
+                {(data.course.lessons ?? []).map((lesson) => (
+                  <li key={lesson.id}>
+                    <Link className="break-words underline underline-offset-4" aria-current={lesson.id === lessonId ? "page" : undefined} href={lessonHref(lesson.id)} onClick={lesson.id === lessonId ? undefined : pauseAndSave}>
+                      {lesson.title}
+                    </Link>
+                  </li>
+                ))}
+              </ol>
+              <p className="mt-3 break-words text-copy-65">
+                {data.experience.title} · {data.experience.creator.displayName}
+                {data.experience.campaigns.length > 0 && ` · ${Array.from(new Set(data.experience.campaigns.map(({ brand }) => brand?.name).filter(Boolean))).join(", ")}`}
+              </p>
+            </details>
+          </>
+        )}
+      </div>
     </ExperienceShell>
   );
 }

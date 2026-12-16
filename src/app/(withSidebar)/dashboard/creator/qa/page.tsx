@@ -54,6 +54,14 @@ type CreatorInboxResponse = {
 
 type ExperienceOption = { id: string; title: string; slug: string };
 
+/** Formats an ISO timestamp for the meta line; an invalid or missing value yields null. */
+function formatAskedAt(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
 export default function CreatorQAPage() {
   const searchParams = useSearchParams();
   const [selectedExperienceId, setSelectedExperienceId] = useState(
@@ -145,23 +153,26 @@ export default function CreatorQAPage() {
     >
       <PageCard>
         <div className="flex flex-wrap items-center gap-4">
-          <select
-            value={selectedExperienceId}
-            aria-label="Experience"
-            onChange={(event) => {
-              // Show loading for the new selection rather than the previous one's questions.
-              setData(null);
-              setSelectedExperienceId(event.target.value);
-            }}
-            className="flex h-10 rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
-          >
-            <option value="">All experiences</option>
-            {options.map((experience) => (
-              <option key={experience.id} value={experience.id}>
-                {experience.title}
-              </option>
-            ))}
-          </select>
+          <label htmlFor="creator-qa-experience" className="block space-y-1.5">
+            <span className="flex h-4 items-center text-xs font-medium text-copy-70">Experience</span>
+            <select
+              id="creator-qa-experience"
+              value={selectedExperienceId}
+              onChange={(event) => {
+                // Show loading for the new selection rather than the previous one's questions.
+                setData(null);
+                setSelectedExperienceId(event.target.value);
+              }}
+              className="flex h-10 rounded-md border border-edge/10 bg-inset/20 px-3 text-sm text-ink"
+            >
+              <option value="">All experiences</option>
+              {options.map((experience) => (
+                <option key={experience.id} value={experience.id}>
+                  {experience.title}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </PageCard>
 
@@ -207,6 +218,9 @@ export default function CreatorQAPage() {
             <PageCard key={question.id}>
               <p className="text-xs uppercase tracking-[0.24em] text-copy-45">
                 {question.experience.title} • {question.askedBy.name}
+                {formatAskedAt(question.createdAt) && (
+                  <> • <time dateTime={question.createdAt}>{formatAskedAt(question.createdAt)}</time></>
+                )}
               </p>
               <p className="mt-4 text-sm leading-7 text-copy-80">
                 {question.body}
@@ -219,6 +233,7 @@ export default function CreatorQAPage() {
                     [question.id]: event.target.value,
                   }))
                 }
+                aria-label={`Answer from ${question.askedBy.name} about ${question.experience.title}`}
                 placeholder="Write an answer"
                 className="mt-5 min-h-[140px] border-edge/10 bg-inset/20 text-ink placeholder:text-copy-35"
               />
@@ -250,6 +265,9 @@ export default function CreatorQAPage() {
                 >
                   <p className="text-xs uppercase tracking-[0.24em] text-copy-45">
                     {question.experience.title} • {question.askedBy.name}
+                    {formatAskedAt(question.createdAt) && (
+                      <> • <time dateTime={question.createdAt}>{formatAskedAt(question.createdAt)}</time></>
+                    )}
                   </p>
                   <p className="mt-3 text-sm leading-6 text-copy-80">
                     {question.body}
@@ -259,7 +277,7 @@ export default function CreatorQAPage() {
                       <p className="text-xs uppercase tracking-[0.2em] text-emerald-700 dark:text-emerald-200/80">
                         Answered by {latestAnswer.answeredBy.name}
                       </p>
-                      <p className="mt-2 text-sm leading-6 text-emerald-50/90">
+                      <p className="mt-2 text-sm leading-6 text-copy-80">
                         {latestAnswer.body}
                       </p>
                     </div>

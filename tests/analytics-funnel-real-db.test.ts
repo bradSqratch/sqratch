@@ -135,7 +135,7 @@ test("funnel figures equal direct reads of the tables, per tenant, boundary and 
         assert.equal(got.entry, evs("qr_scan"), label);
         assert.equal(got.unlock, allUnlocks.filter((u) => u.campaignId !== b1.id && (!campaignId || u.campaignId === campaignId) && inPeriod(u.createdAt)).length, label);
         assert.equal(got.lessonStart, evs("lesson_started"), label);
-        assert.equal(got.lessonCompletion, evs("lesson_completed"), label);
+        assert.equal(got.lessonCompletion, null, `${label}: video-end events are never reported as brand completions`);
         assert.equal(got.qualification, null, label);
         assert.equal(got.merchantHandoff, allClicks.filter((c) => c.attributedBrandId === brandA.id && (!campaignId || c.entryCampaignId === campaignId) && inPeriod(c.createdAt)).length, label);
         assert.equal(got.attributedOrder, orders.length, label);
@@ -144,7 +144,7 @@ test("funnel figures equal direct reads of the tables, per tenant, boundary and 
     }
     // Fixed expectations so the formulation above cannot agree with itself by accident.
     const whole = await counts({ brandId: brandA.id });
-    assert.deepEqual(whole, { entry: 4 - 1 /* BEFORE */ - 1 /* AFTER */ + 1 /* a2 */, unlock: 3, lessonStart: 4, lessonCompletion: 1, qualification: null, merchantHandoff: 7, attributedOrder: 6, attributedOrderNetPositive: 3 });
+    assert.deepEqual(whole, { entry: 4 - 1 /* BEFORE */ - 1 /* AFTER */ + 1 /* a2 */, unlock: 3, lessonStart: 4, lessonCompletion: null, qualification: null, merchantHandoff: 7, attributedOrder: 6, attributedOrderNetPositive: 3 });
     const wholeIngested = await counts({ brandId: brandA.id }, "ingested");
     assert.equal(wholeIngested.attributedOrder, 7, "the order dated before the period by the store but received inside it counts on the ingestion basis only");
     // The other brand sees none of brand A's data.

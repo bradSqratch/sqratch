@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChangeExperienceLink } from "@/components/creator/change-experience-link";
 import { notFound } from "next/navigation";
 import { ExperienceWorkspaceTabs } from "@/components/creator/experience-workspace-tabs";
 import {
@@ -47,6 +48,13 @@ export default async function CreatorExperienceWorkspaceLayout({
           >
             {isPublished ? "Published" : "Draft"}
           </span>
+          <ChangeExperienceLink />
+          <Link
+            href="/dashboard/creator/experiences"
+            className="ml-auto text-sm text-copy-65 underline underline-offset-4 hover:text-ink focus-visible:text-ink focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 rounded-sm"
+          >
+            All experiences
+          </Link>
         </div>
         <div className="mt-1 text-sm text-copy-65">
           {isPublished ? (

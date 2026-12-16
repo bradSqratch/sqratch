@@ -20,6 +20,7 @@ export default async function ExperienceLessonPage({
 
   return (
     <ExperienceLessonClient
+      key={lessonId}
       experienceSlug={experienceSlug}
       lessonId={lessonId}
     />
