@@ -277,6 +277,15 @@
   }
   body {
     @apply text-foreground;
+    /* Each family's latin-ext and latin files (src/app/fonts). */
+    --font-geist-sans:
+      var(--font-geist-sans-ext), var(--font-geist-sans-latin);
+    --font-geist-mono:
+      var(--font-geist-mono-ext), var(--font-geist-mono-latin);
+    --font-lexend-giga:
+      var(--font-lexend-giga-ext), var(--font-lexend-giga-latin);
+    --font-montserrat:
+      var(--font-montserrat-ext), var(--font-montserrat-latin);
   }
   /* Native date, datetime, select and other controls inherit the active scheme. */
   option {

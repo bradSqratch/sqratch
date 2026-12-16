@@ -1,34 +1,33 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Lexend_Giga, Montserrat } from "next/font/google";
 import { PrivacyAnalytics } from "@/components/PrivacyAnalytics";
 import "./globals.css";
 import AuthProvider from "@/context/AuthProvider";
 import GoogleAnalytics from "@/components/GoogleAnalytics";
 import { Suspense } from "react";
 import { ThemeProvider } from "@/components/theme-provider";
+import {
+  geistMono,
+  geistMonoExt,
+  geistSans,
+  geistSansExt,
+  lexendGiga,
+  lexendGigaExt,
+  montserrat,
+  montserratExt,
+} from "./fonts";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-  weight: ["400", "700"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
-
-const lexendGiga = Lexend_Giga({
-  variable: "--font-lexend-giga",
-  subsets: ["latin"],
-  weight: ["700"],
-});
-
-const montserrat = Montserrat({
-  variable: "--font-montserrat",
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-});
+const fontVariables = [
+  geistSans,
+  geistSansExt,
+  geistMono,
+  geistMonoExt,
+  lexendGiga,
+  lexendGigaExt,
+  montserrat,
+  montserratExt,
+]
+  .map((font) => font.variable)
+  .join(" ");
 
 export const metadata: Metadata = {
   title: {
@@ -50,7 +49,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${lexendGiga.variable} ${montserrat.variable} font-sans antialiased app-bg`}
+        className={`${fontVariables} font-sans antialiased app-bg`}
       >
         <ThemeProvider>
           <AuthProvider>
