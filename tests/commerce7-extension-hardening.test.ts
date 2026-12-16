@@ -146,8 +146,10 @@ describe("5. Admin Extension contract re-confirmation", () => {
   });
 
   test("the official commerce7.js iframe script is included on the extension page", () => {
+    // The page renders the panel components, which own the single script tag.
+    assert.match(connectPage, /<EmbeddedFrame>/);
     assert.match(
-      connectPage,
+      readSource("src/app/commerce7/connect/embed-panel.tsx"),
       /https:\/\/dev-center\.platform\.commerce7\.com\/v2\/commerce7\.js/,
     );
   });

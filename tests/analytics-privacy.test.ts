@@ -98,7 +98,7 @@ test('source guard keeps MP server-only, removes browser Google script and regis
   assert.equal((vercel.match(/beforeSend=/g) ?? []).length, 2);
   assert.match(vercel, /window\.location\.href, document\.referrer/);
   assert.match(readFileSync('next.config.ts', 'utf8'), /frame-ancestors https:\/\/admin\.platform\.commerce7\.com/);
-  assert.match(readFileSync('src/app/commerce7/connect/page.tsx', 'utf8'), /https:\/\/dev-center\.platform\.commerce7\.com\/v2\/commerce7\.js/);
+  assert.match(readFileSync('src/app/commerce7/connect/embed-panel.tsx', 'utf8'), /https:\/\/dev-center\.platform\.commerce7\.com\/v2\/commerce7\.js/);
 });
 
 test('Speed Insights excludes user-authored dynamic pages and delayed metrics after leaving static content', () => {

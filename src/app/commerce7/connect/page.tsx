@@ -1,4 +1,3 @@
-import Script from "next/script";
 import {
   CommerceInstallationStatus,
   CommerceProvider,
@@ -11,6 +10,42 @@ import {
   verifyCommerce7AccountToken,
 } from "@/lib/commerce/providers/commerce7";
 import { createLinkIntent } from "@/lib/commerce/provider-installation";
+import {
+  describeConnectionStatus,
+  type StatusConnectionState,
+} from "@/lib/commerce/connection-status-view";
+import {
+  EmbeddedFrame,
+  Facts,
+  NewTabAction,
+  Note,
+  Panel,
+  PanelHeader,
+  SuccessDot,
+  Tenant,
+  type PanelTone,
+} from "./embed-panel";
+
+/** Existing authenticated Store workspace. Authorization is enforced there; nothing from this page is forwarded. */
+const STORE_WORKSPACE_HREF = "/dashboard/brand/commerce";
+
+function Shell({
+  children,
+  tone = "neutral",
+  live,
+}: {
+  children: React.ReactNode;
+  tone?: PanelTone;
+  live?: "alert" | "status";
+}) {
+  return (
+    <EmbeddedFrame>
+      <Panel tone={tone} live={live}>
+        {children}
+      </Panel>
+    </EmbeddedFrame>
+  );
+}
 
 /**
  * /commerce7/connect — the Commerce7 Admin App Extension page.
@@ -43,50 +78,6 @@ function readParam(
   return null;
 }
 
-function Shell({
-  children,
-  tone = "neutral",
-}: {
-  children: React.ReactNode;
-  tone?: "neutral" | "error" | "success";
-}) {
-  const border =
-    tone === "error"
-      ? "var(--destructive)"
-      : tone === "success"
-        ? "#16a34a"
-        : "var(--border)";
-
-  return (
-    <>
-      {/* Official Commerce7 iframe communication script, required by the Page
-          extension so the frame can size/communicate with the Commerce7 admin. */}
-      <Script
-        src="https://dev-center.platform.commerce7.com/v2/commerce7.js"
-        strategy="afterInteractive"
-      />
-      <main
-        style={{
-          fontFamily:
-            "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-          padding: "24px",
-          maxWidth: "640px",
-        }}
-      >
-        <div
-          style={{
-            border: `1px solid ${border}`,
-            borderRadius: "10px",
-            padding: "20px",
-          }}
-        >
-          {children}
-        </div>
-      </main>
-    </>
-  );
-}
-
 export default async function Commerce7ConnectPage({
   searchParams,
 }: {
@@ -98,13 +89,11 @@ export default async function Commerce7ConnectPage({
 
   if (!tenantId || !accountToken) {
     return (
-      <Shell tone="error">
-        <h1 style={{ fontSize: "18px", margin: "0 0 8px" }}>
-          Missing Commerce7 context
-        </h1>
-        <p style={{ margin: 0, color: "var(--muted-foreground)" }}>
+      <Shell tone="error" live="alert">
+        <PanelHeader title="Missing Commerce7 context" />
+        <Note>
           Open this page from the SQRATCH app inside your Commerce7 admin.
-        </p>
+        </Note>
       </Shell>
     );
   }
@@ -117,15 +106,13 @@ export default async function Commerce7ConnectPage({
 
   if (!verification.ok) {
     return (
-      <Shell tone="error">
-        <h1 style={{ fontSize: "18px", margin: "0 0 8px" }}>
-          Could not verify your Commerce7 account
-        </h1>
-        <p style={{ margin: 0, color: "var(--muted-foreground)" }}>
+      <Shell tone="error" live="alert">
+        <PanelHeader title="Could not verify your Commerce7 account" />
+        <Note>
           {verification.reason === "UNAUTHORIZED"
             ? "Your Commerce7 session has expired or is not permitted. Reload this page from your Commerce7 admin and try again."
             : "Commerce7 could not be reached right now. Please try again shortly."}
-        </p>
+        </Note>
       </Shell>
     );
   }
@@ -140,16 +127,17 @@ export default async function Commerce7ConnectPage({
     select: { id: true, status: true },
   });
 
-  if (!installation || installation.status !== CommerceInstallationStatus.INSTALLED) {
+  if (
+    !installation ||
+    installation.status !== CommerceInstallationStatus.INSTALLED
+  ) {
     return (
-      <Shell tone="error">
-        <h1 style={{ fontSize: "18px", margin: "0 0 8px" }}>
-          SQRATCH is not installed on this tenant
-        </h1>
-        <p style={{ margin: 0, color: "var(--muted-foreground)" }}>
-          Install the SQRATCH app on <strong>{tenantId}</strong> from the
+      <Shell tone="error" live="alert">
+        <PanelHeader title="SQRATCH is not installed on this tenant" />
+        <Note>
+          Install the SQRATCH app on <Tenant>{tenantId}</Tenant> from the
           Commerce7 App Store, then reopen this page.
-        </p>
+        </Note>
       </Shell>
     );
   }
@@ -166,29 +154,49 @@ export default async function Commerce7ConnectPage({
   });
 
   if (connection) {
+    // The stored status is shown in plain words through the same helper every
+    // Brand page uses; the raw enum is never rendered. Only a healthy
+    // connection is presented as "Connected".
+    const view = describeConnectionStatus({
+      load: "ok",
+      provider: "COMMERCE7",
+      status: connection.status as StatusConnectionState,
+    });
+    const healthy = connection.status === "CONNECTED";
+
+    const tone: PanelTone = healthy
+      ? "success"
+      : connection.status === "ERROR"
+        ? "error"
+        : "warning";
+
     return (
-      <Shell tone="success">
-        <h1 style={{ fontSize: "18px", margin: "0 0 12px" }}>Connected to SQRATCH</h1>
-        <dl style={{ margin: 0, display: "grid", gap: "6px" }}>
-          <div>
-            <dt style={{ display: "inline", color: "var(--muted-foreground)" }}>SQRATCH brand: </dt>
-            <dd style={{ display: "inline", margin: 0, fontWeight: 600 }}>
-              {connection.brand.name}
-            </dd>
-          </div>
-          <div>
-            <dt style={{ display: "inline", color: "var(--muted-foreground)" }}>Commerce7 tenant: </dt>
-            <dd style={{ display: "inline", margin: 0, fontWeight: 600 }}>
-              {tenantId}
-            </dd>
-          </div>
-          <div>
-            <dt style={{ display: "inline", color: "var(--muted-foreground)" }}>Status: </dt>
-            <dd style={{ display: "inline", margin: 0, fontWeight: 600 }}>
-              {connection.status}
-            </dd>
-          </div>
-        </dl>
+      <Shell tone={tone} live="status">
+        <PanelHeader
+          indicator={healthy ? <SuccessDot /> : undefined}
+          title={healthy ? "Connected to SQRATCH" : view.headline}
+          action={
+            <NewTabAction href={STORE_WORKSPACE_HREF}>
+              Open SQRATCH
+            </NewTabAction>
+          }
+        />
+        <Facts
+          items={[
+            { label: "SQRATCH brand", value: connection.brand.name },
+            {
+              label: "Commerce7 tenant",
+              value: <span className="break-all">{tenantId}</span>,
+            },
+            { label: "Status", value: view.label },
+          ]}
+        />
+        {healthy ? null : (
+          <Note>
+            {view.detail ? `${view.detail} ` : ""}
+            Open SQRATCH to review this connection in your Store workspace.
+          </Note>
+        )}
       </Shell>
     );
   }
@@ -196,15 +204,13 @@ export default async function Commerce7ConnectPage({
   // Unlinked -> require a privileged Commerce7 role before minting an intent.
   if (!commerce7RoleCanLink(verification.user.role)) {
     return (
-      <Shell tone="error">
-        <h1 style={{ fontSize: "18px", margin: "0 0 8px" }}>
-          Additional Commerce7 permission required
-        </h1>
-        <p style={{ margin: 0, color: "var(--muted-foreground)" }}>
-          Connecting this tenant to a SQRATCH brand must be done by a Commerce7
-          Admin Owner. Please ask an Admin Owner on{" "}
-          <strong>{tenantId}</strong> to complete the connection.
-        </p>
+      <Shell tone="error" live="alert">
+        <PanelHeader title="Additional Commerce7 permission required" />
+        <Note>
+          Connecting <Tenant>{tenantId}</Tenant> to a SQRATCH brand must be done
+          by a Commerce7 Admin Owner. Please ask an Admin Owner to complete the
+          connection.
+        </Note>
       </Shell>
     );
   }
@@ -224,28 +230,19 @@ export default async function Commerce7ConnectPage({
 
   return (
     <Shell>
-      <h1 style={{ fontSize: "18px", margin: "0 0 8px" }}>Connect to SQRATCH</h1>
-      <p style={{ margin: "0 0 16px", color: "var(--muted-foreground)" }}>
-        Link Commerce7 tenant <strong>{tenantId}</strong> to your SQRATCH brand.
-        You&apos;ll sign in to SQRATCH in a new tab and choose which brand to
-        connect. This link is valid for 10 minutes.
-      </p>
-      <a
-        href={linkUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        style={{
-          display: "inline-block",
-          background: "var(--primary)",
-          color: "var(--primary-foreground)",
-          padding: "10px 16px",
-          borderRadius: "8px",
-          textDecoration: "none",
-          fontWeight: 600,
-        }}
-      >
-        Connect to SQRATCH
-      </a>
+      <PanelHeader
+        title="Connect to SQRATCH"
+        subtitle={
+          <>
+            Commerce7 tenant: <Tenant>{tenantId}</Tenant>
+          </>
+        }
+        action={<NewTabAction href={linkUrl}>Connect to SQRATCH</NewTabAction>}
+      />
+      <Note>
+        SQRATCH opens in a new tab where you sign in and choose a brand to
+        connect. This link expires in 10 minutes.
+      </Note>
     </Shell>
   );
 }
